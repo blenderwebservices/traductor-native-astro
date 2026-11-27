@@ -17,7 +17,7 @@
                BlueprintIdentifier = "514201482437B4B30078DB4F"
                BuildableName = "Astro.app"
                BlueprintName = "Astro-macOS"
-               ReferencedContainer = "container:Astro.xcodeproj">
+               ReferencedContainer = "container:AstroTraductor.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -47,7 +47,7 @@
             BlueprintIdentifier = "514201482437B4B30078DB4F"
             BuildableName = "Astro.app"
             BlueprintName = "Astro-macOS"
-            ReferencedContainer = "container:Astro.xcodeproj">
+            ReferencedContainer = "container:AstroTraductor.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -64,7 +64,7 @@
             BlueprintIdentifier = "514201482437B4B30078DB4F"
             BuildableName = "Astro.app"
             BlueprintName = "Astro-macOS"
-            ReferencedContainer = "container:Astro.xcodeproj">
+            ReferencedContainer = "container:AstroTraductor.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

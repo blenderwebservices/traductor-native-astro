@@ -1,14 +1,50 @@
 #import "AppDelegate.h"
 
+#import <Carbon/Carbon.h>
+#import <Vision/Vision.h>
+#import <ApplicationServices/ApplicationServices.h>
+
 #import <React/RCTBridgeModule.h>
 #import <React/RCTBundleURLProvider.h>
 #import <React/RCTRootView.h>
+#import <React/RCTEventEmitter.h>
 #import <ReactAppDependencyProvider/RCTAppDependencyProvider.h>
+
+static AppDelegate *gAppDelegate = nil;
+static EventHotKeyRef gHotKeyD = NULL;
+static EventHotKeyRef gHotKeyO = NULL;
+static id gFlagsMonitor = nil;
+static NSTimeInterval gLastCmdTime = 0;
+static BOOL gCmdWasDown = NO;
+static NSSpeechSynthesizer *gSpeechSynth = nil;
+
+// Carbon HotKey handler callback (Universal for all macOS & Intel/Apple Silicon)
+static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent, void *userData) {
+  EventHotKeyID hotKeyID;
+  GetEventParameter(theEvent, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof(hotKeyID), NULL, &hotKeyID);
+
+  if (hotKeyID.id == 1) {
+    // Cmd + Alt + D: Invocar Astro
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (gAppDelegate) {
+        [gAppDelegate showWindowAndCaptureText];
+      }
+    });
+  } else if (hotKeyID.id == 2) {
+    // Cmd + Alt + O: OCR de Pantalla
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (gAppDelegate) {
+        [gAppDelegate triggerScreenOCR];
+      }
+    });
+  }
+  return noErr;
+}
 
 @implementation AppDelegate
 
-- (void)applicationDidFinishLaunching:(NSNotification *)notification
-{
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+  gAppDelegate = self;
   self.moduleName = @"AstroTraductor";
   self.initialProps = @{};
   self.dependencyProvider = [RCTAppDependencyProvider new];
@@ -17,7 +53,7 @@
   [super applicationDidFinishLaunching:notification];
 
   if (self.window) {
-    // 1. Configuración de estilo translúcido / HUD sin bordes
+    // 1. Configuración de estilo flotante HUD Spotlight
     self.window.opaque = NO;
     self.window.backgroundColor = [NSColor clearColor];
     self.window.hasShadow = YES;
@@ -31,7 +67,7 @@
     [[self.window standardWindowButton:NSWindowMiniaturizeButton] setHidden:YES];
     [[self.window standardWindowButton:NSWindowZoomButton] setHidden:YES];
 
-    // 3. Nivel de ventana flotante y compatibilidad con pantalla completa
+    // 3. Nivel de ventana flotante con persistencia en todos los Spaces
     self.window.level = NSFloatingWindowLevel;
     self.window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
 
@@ -63,13 +99,14 @@
                                                  name:NSWindowDidResignKeyNotification
                                                object:self.window];
 
-    // 7. Configuración de ícono en la barra de menús de macOS (Tray)
+    // 7. Registro de atajos de teclado globales y listeners
+    [self registerGlobalShortcuts];
+    [self startDoubleCmdMonitor];
     [self setupStatusItem];
   }
 }
 
-- (void)setupStatusItem
-{
+- (void)setupStatusItem {
   self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
   if (self.statusItem.button) {
     self.statusItem.button.title = @"🌌";
@@ -77,33 +114,108 @@
   }
 
   NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Astro"];
-  [menu addItemWithTitle:@"Abrir Astro (Cmd+Alt+D)" action:@selector(showWindow) keyEquivalent:@""];
+  [menu addItemWithTitle:@"Abrir Traductor (Cmd+Alt+D)" action:@selector(showWindowAndCaptureText) keyEquivalent:@""];
+  [menu addItemWithTitle:@"Capturar Texto de Pantalla (OCR)" action:@selector(triggerScreenOCR) keyEquivalent:@""];
   [menu addItemWithTitle:@"Fijar Ventana (Pin 📌)" action:@selector(togglePinFromMenu:) keyEquivalent:@""];
+  [menu addItem:[NSMenuItem separatorItem]];
+  [menu addItemWithTitle:@"Permisos de Accesibilidad" action:@selector(openAccessibilityPrefs) keyEquivalent:@""];
   [menu addItem:[NSMenuItem separatorItem]];
   [menu addItemWithTitle:@"Salir de Astro" action:@selector(terminateApp) keyEquivalent:@"q"];
 
   self.statusItem.menu = menu;
 }
 
-- (void)windowDidResignKeyNotification:(NSNotification *)notification
-{
+- (void)registerGlobalShortcuts {
+  // Instalar manejador de eventos Carbon
+  EventTypeSpec eventType;
+  eventType.eventClass = kEventClassKeyboard;
+  eventType.eventKind = kEventHotKeyPressed;
+  InstallApplicationEventHandler(&CarbonHotKeyHandler, 1, &eventType, NULL, NULL);
+
+  // Atajo 1: Cmd + Alt + D
+  EventHotKeyID hotKeyID1;
+  hotKeyID1.signature = 'ASTD';
+  hotKeyID1.id = 1;
+  RegisterEventHotKey(kVK_ANSI_D, cmdKey | optionKey, hotKeyID1, GetApplicationEventTarget(), 0, &gHotKeyD);
+
+  // Atajo 2: Cmd + Alt + O (OCR de pantalla)
+  EventHotKeyID hotKeyID2;
+  hotKeyID2.signature = 'ASTO';
+  hotKeyID2.id = 2;
+  RegisterEventHotKey(kVK_ANSI_O, cmdKey | optionKey, hotKeyID2, GetApplicationEventTarget(), 0, &gHotKeyO);
+}
+
+- (void)startDoubleCmdMonitor {
+  // Monitor global de la tecla Command para doble tap (idéntico a Raycast/Astro original)
+  gFlagsMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged
+                                                        handler:^(NSEvent *event) {
+    BOOL isCommand = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
+    if (isCommand && !gCmdWasDown) {
+      gCmdWasDown = YES;
+      NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+      NSTimeInterval delta = now - gLastCmdTime;
+      if (delta > 0.05 && delta < 0.38) {
+        // Doble Command Tap detectado
+        gLastCmdTime = 0;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [self showWindowAndCaptureText];
+        });
+      } else {
+        gLastCmdTime = now;
+      }
+    } else if (!isCommand && gCmdWasDown) {
+      gCmdWasDown = NO;
+    }
+  }];
+}
+
+- (void)windowDidResignKeyNotification:(NSNotification *)notification {
   if (!self.isWindowPinned) {
     [self hideWindow];
   }
 }
 
-- (void)showWindow
-{
+- (void)showWindowAndCaptureText {
+  // 1. Simular Cmd+C en la aplicación activa si es diferente de Astro
+  NSRunningApplication *frontApp = [[NSWorkspace sharedWorkspace] frontmostApplication];
+  BOOL isSelf = [frontApp.bundleIdentifier isEqualToString:[[NSBundle mainBundle] bundleIdentifier]];
+
+  if (!isSelf) {
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    CGEventRef keyDown = CGEventCreateKeyboardEvent(source, (CGKeyCode)kVK_ANSI_C, true);
+    CGEventSetFlags(keyDown, kCGEventFlagMaskCommand);
+    CGEventRef keyUp = CGEventCreateKeyboardEvent(source, (CGKeyCode)kVK_ANSI_C, false);
+    CGEventSetFlags(keyUp, kCGEventFlagMaskCommand);
+    CGEventPost(kCGHIDEventTap, keyDown);
+    CGEventPost(kCGHIDEventTap, keyUp);
+    if (keyDown) CFRelease(keyDown);
+    if (keyUp) CFRelease(keyUp);
+    if (source) CFRelease(source);
+  }
+
+  // 2. Esperar 80ms para que se copie el texto al NSPasteboard
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+    NSString *captured = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString] ?: @"";
+    [self showWindow];
+
+    // Emitir evento a JavaScript
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"AstroShowWithText"
+                                                        object:nil
+                                                      userInfo:@{@"text": captured}];
+  });
+}
+
+- (void)showWindow {
   dispatch_async(dispatch_get_main_queue(), ^{
     if (self.window) {
+      [self.window center];
       [self.window makeKeyAndOrderFront:nil];
       [NSApp activateIgnoringOtherApps:YES];
     }
   });
 }
 
-- (void)hideWindow
-{
+- (void)hideWindow {
   dispatch_async(dispatch_get_main_queue(), ^{
     if (self.window) {
       [self.window orderOut:nil];
@@ -111,40 +223,97 @@
   });
 }
 
-- (void)toggleWindow
-{
+- (void)toggleWindow {
   if (self.window && [self.window isVisible]) {
     [self hideWindow];
   } else {
-    [self showWindow];
+    [self showWindowAndCaptureText];
   }
 }
 
-- (void)setWindowPinned:(BOOL)pinned
-{
+- (void)setWindowPinned:(BOOL)pinned {
   self.isWindowPinned = pinned;
   if (self.window) {
     self.window.level = pinned ? NSStatusWindowLevel : NSFloatingWindowLevel;
   }
 }
 
-- (void)togglePinFromMenu:(id)sender
-{
+- (void)togglePinFromMenu:(id)sender {
   [self setWindowPinned:!self.isWindowPinned];
 }
 
-- (void)terminateApp
-{
+- (void)triggerScreenOCR {
+  // Ocultar ventana temporalmente para captura de área
+  [self hideWindow];
+
+  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+    NSString *tmpFile = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"astro_ocr_%f.png", [NSDate timeIntervalSinceReferenceDate]]];
+
+    NSTask *task = [[NSTask alloc] init];
+    task.launchPath = @"/usr/sbin/screencapture";
+    task.arguments = @[@"-i", tmpFile];
+    [task launch];
+    [task waitUntilExit];
+
+    if (![[NSFileManager defaultManager] fileExistsAtPath:tmpFile]) {
+      // Captura cancelada
+      return;
+    }
+
+    NSImage *image = [[NSImage alloc] initWithContentsOfFile:tmpFile];
+    [[NSFileManager defaultManager] removeItemAtPath:tmpFile error:nil];
+
+    if (!image) return;
+
+    NSData *tiffData = [image TIFFRepresentation];
+    NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:tiffData];
+    CGImageRef cgImage = [bitmap CGImage];
+
+    if (!cgImage) return;
+
+    VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] initWithCompletionHandler:^(VNRequest *req, NSError *error) {
+      if (error) return;
+      NSArray<VNRecognizedTextObservation *> *observations = req.results;
+      NSMutableArray *lines = [NSMutableArray array];
+      for (VNRecognizedTextObservation *obs in observations) {
+        VNRecognizedText *top = [[obs topCandidates:1] firstObject];
+        if (top && top.string.length > 0) {
+          [lines addObject:top.string];
+        }
+      }
+      NSString *recognizedText = [lines componentsJoinedByString:@"\n"];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [self showWindow];
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"AstroShowWithText"
+                                                            object:nil
+                                                          userInfo:@{@"text": recognizedText}];
+      });
+    }];
+
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.recognitionLanguages = @[@"es", @"en", @"fr", @"de", @"it", @"pt", @"zh", @"ja"];
+    request.usesLanguageCorrection = YES;
+
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:cgImage options:@{}];
+    [handler performRequests:@[request] error:nil];
+  });
+}
+
+- (void)openAccessibilityPrefs {
+  NSDictionary *options = @{(__bridge id)kAXTrustedCheckOptionPrompt: @(YES)};
+  AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+  [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
+}
+
+- (void)terminateApp {
   [NSApp terminate:nil];
 }
 
-- (NSURL *)sourceURLForBridge:(RCTBridge *)bridge
-{
+- (NSURL *)sourceURLForBridge:(RCTBridge *)bridge {
   return [self bundleURL];
 }
 
-- (NSURL *)bundleURL
-{
+- (NSURL *)bundleURL {
 #if DEBUG
   return [[RCTBundleURLProvider sharedSettings] jsBundleURLForBundleRoot:@"index"];
 #else
@@ -152,8 +321,7 @@
 #endif
 }
 
-- (BOOL)concurrentRootEnabled
-{
+- (BOOL)concurrentRootEnabled {
 #ifdef RN_FABRIC_ENABLED
   return true;
 #else
@@ -161,68 +329,347 @@
 #endif
 }
 
+- (void)dealloc {
+  if (gHotKeyD) UnregisterEventHotKey(gHotKeyD);
+  if (gHotKeyO) UnregisterEventHotKey(gHotKeyO);
+  if (gFlagsMonitor) [NSEvent removeMonitor:gFlagsMonitor];
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
 @end
 
-// -------------------------------------------------------------
-// Módulo Nativo: NativeAstroControl
-// Expone a JavaScript los controles de visibilidad y fijación de ventana
-// -------------------------------------------------------------
+// =============================================================
+// MÓDULO NATIVO 1: NativeAstroControl (Control de Ventana e Interfaz)
+// =============================================================
 
-@interface NativeAstroControl : NSObject <RCTBridgeModule>
+@interface NativeAstroControl : RCTEventEmitter <RCTBridgeModule>
 @end
 
 @implementation NativeAstroControl
 
 RCT_EXPORT_MODULE(NativeAstroControl);
 
-+ (BOOL)requiresMainQueueSetup
-{
++ (BOOL)requiresMainQueueSetup {
   return YES;
 }
 
-RCT_EXPORT_METHOD(showWindow)
-{
+- (NSArray<NSString *> *)supportedEvents {
+  return @[@"onShowWithText", @"onAccessibilityChanged"];
+}
+
+- (void)startObserving {
+  [[NSNotificationCenter defaultCenter] addObserver:self
+                                           selector:@selector(handleShowWithTextNotification:)
+                                               name:@"AstroShowWithText"
+                                             object:nil];
+}
+
+- (void)stopObserving {
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)handleShowWithTextNotification:(NSNotification *)notif {
+  NSString *text = notif.userInfo[@"text"] ?: @"";
+  [self sendEventWithName:@"onShowWithText" body:@{@"text": text}];
+}
+
+RCT_EXPORT_METHOD(showWindow) {
   dispatch_async(dispatch_get_main_queue(), ^{
-    AppDelegate *delegate = (AppDelegate *)[NSApp delegate];
-    [delegate showWindow];
+    if (gAppDelegate) [gAppDelegate showWindow];
   });
 }
 
-RCT_EXPORT_METHOD(hideWindow)
-{
+RCT_EXPORT_METHOD(hideWindow) {
   dispatch_async(dispatch_get_main_queue(), ^{
-    AppDelegate *delegate = (AppDelegate *)[NSApp delegate];
-    [delegate hideWindow];
+    if (gAppDelegate) [gAppDelegate hideWindow];
   });
 }
 
-RCT_EXPORT_METHOD(toggleWindow)
-{
+RCT_EXPORT_METHOD(toggleWindow) {
   dispatch_async(dispatch_get_main_queue(), ^{
-    AppDelegate *delegate = (AppDelegate *)[NSApp delegate];
-    [delegate toggleWindow];
+    if (gAppDelegate) [gAppDelegate toggleWindow];
   });
 }
 
-RCT_EXPORT_METHOD(setWindowPinned:(BOOL)pinned)
-{
+RCT_EXPORT_METHOD(setWindowPinned:(BOOL)pinned) {
   dispatch_async(dispatch_get_main_queue(), ^{
-    AppDelegate *delegate = (AppDelegate *)[NSApp delegate];
-    [delegate setWindowPinned:pinned];
+    if (gAppDelegate) [gAppDelegate setWindowPinned:pinned];
   });
 }
 
-RCT_EXPORT_METHOD(isWindowPinned:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-{
-  AppDelegate *delegate = (AppDelegate *)[NSApp delegate];
-  resolve(@(delegate.isWindowPinned));
+RCT_EXPORT_METHOD(isWindowPinned:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  resolve(@(gAppDelegate ? gAppDelegate.isWindowPinned : NO));
 }
 
-RCT_EXPORT_METHOD(closeApp)
-{
+RCT_EXPORT_METHOD(checkAccessibility:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  NSDictionary *options = @{(__bridge id)kAXTrustedCheckOptionPrompt: @(NO)};
+  BOOL isTrusted = AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+  resolve(@(isTrusted));
+}
+
+RCT_EXPORT_METHOD(openAccessibilityPreferences) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (gAppDelegate) [gAppDelegate openAccessibilityPrefs];
+  });
+}
+
+RCT_EXPORT_METHOD(closeApp) {
   dispatch_async(dispatch_get_main_queue(), ^{
     [NSApp terminate:nil];
   });
+}
+
+@end
+
+// =============================================================
+// MÓDULO NATIVO 2: NativeInlineReplacer (Captura y Reemplazo en Línea)
+// =============================================================
+
+@interface NativeInlineReplacer : NSObject <RCTBridgeModule>
+@end
+
+@implementation NativeInlineReplacer
+
+RCT_EXPORT_MODULE(NativeInlineReplacer);
+
++ (BOOL)requiresMainQueueSetup {
+  return NO;
+}
+
+RCT_EXPORT_METHOD(captureActiveSelection:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+  CGEventRef keyDown = CGEventCreateKeyboardEvent(source, (CGKeyCode)kVK_ANSI_C, true);
+  CGEventSetFlags(keyDown, kCGEventFlagMaskCommand);
+  CGEventRef keyUp = CGEventCreateKeyboardEvent(source, (CGKeyCode)kVK_ANSI_C, false);
+  CGEventSetFlags(keyUp, kCGEventFlagMaskCommand);
+  CGEventPost(kCGHIDEventTap, keyDown);
+  CGEventPost(kCGHIDEventTap, keyUp);
+  if (keyDown) CFRelease(keyDown);
+  if (keyUp) CFRelease(keyUp);
+  if (source) CFRelease(source);
+
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+    NSString *copied = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+    resolve(copied ?: @"");
+  });
+}
+
+RCT_EXPORT_METHOD(replaceActiveSelection:(NSString *)text resolve:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  if (!text || text.length == 0) {
+    resolve(@(NO));
+    return;
+  }
+
+  // 1. Escribir texto en NSPasteboard
+  NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+  [pasteboard clearContents];
+  [pasteboard setString:text forType:NSPasteboardTypeString];
+
+  // 2. Ocultar ventana de Astro
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (gAppDelegate) [gAppDelegate hideWindow];
+  });
+
+  // 3. Esperar 90ms para que la app previa retome el foco y simular Cmd+V
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(90 * NSEC_PER_MSEC)), dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    CGEventRef keyDown = CGEventCreateKeyboardEvent(source, (CGKeyCode)kVK_ANSI_V, true);
+    CGEventSetFlags(keyDown, kCGEventFlagMaskCommand);
+    CGEventRef keyUp = CGEventCreateKeyboardEvent(source, (CGKeyCode)kVK_ANSI_V, false);
+    CGEventSetFlags(keyUp, kCGEventFlagMaskCommand);
+    CGEventPost(kCGHIDEventTap, keyDown);
+    CGEventPost(kCGHIDEventTap, keyUp);
+    if (keyDown) CFRelease(keyDown);
+    if (keyUp) CFRelease(keyUp);
+    if (source) CFRelease(source);
+    resolve(@(YES));
+  });
+}
+
+RCT_EXPORT_METHOD(copyToClipboard:(NSString *)text) {
+  if (text) {
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    [pasteboard clearContents];
+    [pasteboard setString:text forType:NSPasteboardTypeString];
+  }
+}
+
+RCT_EXPORT_METHOD(getClipboardText:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  NSString *text = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+  resolve(text ?: @"");
+}
+
+@end
+
+// =============================================================
+// MÓDULO NATIVO 3: NativeVisionOCR (Reconocimiento Óptico de Caracteres)
+// =============================================================
+
+@interface NativeVisionOCR : NSObject <RCTBridgeModule>
+@end
+
+@implementation NativeVisionOCR
+
+RCT_EXPORT_MODULE(NativeVisionOCR);
+
++ (BOOL)requiresMainQueueSetup {
+  return NO;
+}
+
+RCT_EXPORT_METHOD(captureScreenAreaAndRecognize:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (gAppDelegate) [gAppDelegate hideWindow];
+  });
+
+  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+    NSString *tmpFile = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"astro_ocr_api_%f.png", [NSDate timeIntervalSinceReferenceDate]]];
+
+    NSTask *task = [[NSTask alloc] init];
+    task.launchPath = @"/usr/sbin/screencapture";
+    task.arguments = @[@"-i", tmpFile];
+    [task launch];
+    [task waitUntilExit];
+
+    if (![[NSFileManager defaultManager] fileExistsAtPath:tmpFile]) {
+      resolve(@{@"success": @NO, @"error": @"Captura cancelada"});
+      return;
+    }
+
+    NSImage *image = [[NSImage alloc] initWithContentsOfFile:tmpFile];
+    [[NSFileManager defaultManager] removeItemAtPath:tmpFile error:nil];
+
+    if (!image) {
+      resolve(@{@"success": @NO, @"error": @"No se pudo cargar la imagen"});
+      return;
+    }
+
+    NSData *tiffData = [image TIFFRepresentation];
+    NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:tiffData];
+    CGImageRef cgImage = [bitmap CGImage];
+
+    if (!cgImage) {
+      resolve(@{@"success": @NO, @"error": @"Error al procesar mapa de bits"});
+      return;
+    }
+
+    VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] initWithCompletionHandler:^(VNRequest *req, NSError *error) {
+      if (error) {
+        resolve(@{@"success": @NO, @"error": error.localizedDescription});
+        return;
+      }
+      NSArray<VNRecognizedTextObservation *> *observations = req.results;
+      NSMutableArray *lines = [NSMutableArray array];
+      for (VNRecognizedTextObservation *obs in observations) {
+        VNRecognizedText *top = [[obs topCandidates:1] firstObject];
+        if (top && top.string.length > 0) {
+          [lines addObject:top.string];
+        }
+      }
+      NSString *fullText = [lines componentsJoinedByString:@"\n"];
+      if (fullText.length > 0) {
+        resolve(@{@"success": @YES, @"text": fullText});
+      } else {
+        resolve(@{@"success": @NO, @"error": @"No se detectó texto en la selección"});
+      }
+    }];
+
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.recognitionLanguages = @[@"es", @"en", @"fr", @"de", @"it", @"pt", @"zh", @"ja"];
+    request.usesLanguageCorrection = YES;
+
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:cgImage options:@{}];
+    NSError *performError = nil;
+    [handler performRequests:@[request] error:&performError];
+
+    if (performError) {
+      resolve(@{@"success": @NO, @"error": performError.localizedDescription});
+    }
+  });
+}
+
+@end
+
+// =============================================================
+// MÓDULO NATIVO 4: NativeTTS (Síntesis de Voz Nativa con NSSpeechSynthesizer)
+// =============================================================
+
+@interface NativeTTS : NSObject <RCTBridgeModule>
+@end
+
+@implementation NativeTTS
+
+RCT_EXPORT_MODULE(NativeTTS);
+
++ (BOOL)requiresMainQueueSetup {
+  return YES;
+}
+
+RCT_EXPORT_METHOD(speakText:(NSString *)text lang:(NSString *)lang voiceName:(NSString *)voiceName) {
+  if (!text || text.length == 0) return;
+
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!gSpeechSynth) {
+      gSpeechSynth = [[NSSpeechSynthesizer alloc] init];
+    }
+    if ([gSpeechSynth isSpeaking]) {
+      [gSpeechSynth stopSpeaking];
+    }
+
+    // Si se especifica una voz particular, configurarla
+    if (voiceName && voiceName.length > 0 && ![voiceName isEqualToString:@"auto"]) {
+      NSArray *voices = [NSSpeechSynthesizer availableVoices];
+      for (NSSpeechSynthesizerVoiceName v in voices) {
+        NSDictionary *attrs = [NSSpeechSynthesizer attributesForVoice:v];
+        NSString *name = attrs[NSVoiceName];
+        if ([name localizedCaseInsensitiveContainsString:voiceName]) {
+          [gSpeechSynth setVoice:v];
+          break;
+        }
+      }
+    } else if (lang && lang.length > 0) {
+      // Elegir voz por defecto según idioma
+      NSArray *voices = [NSSpeechSynthesizer availableVoices];
+      for (NSSpeechSynthesizerVoiceName v in voices) {
+        NSDictionary *attrs = [NSSpeechSynthesizer attributesForVoice:v];
+        NSString *locale = attrs[NSVoiceLocaleIdentifier];
+        if ([locale hasPrefix:lang]) {
+          [gSpeechSynth setVoice:v];
+          break;
+        }
+      }
+    }
+
+    [gSpeechSynth startSpeakingString:text];
+  });
+}
+
+RCT_EXPORT_METHOD(stopSpeaking) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (gSpeechSynth && [gSpeechSynth isSpeaking]) {
+      [gSpeechSynth stopSpeaking];
+    }
+  });
+}
+
+RCT_EXPORT_METHOD(getSystemVoices:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  NSMutableArray *voiceList = [NSMutableArray array];
+  NSArray *voices = [NSSpeechSynthesizer availableVoices];
+
+  for (NSSpeechSynthesizerVoiceName v in voices) {
+    NSDictionary *attrs = [NSSpeechSynthesizer attributesForVoice:v];
+    NSString *name = attrs[NSVoiceName] ?: @"";
+    NSString *lang = attrs[NSVoiceLocaleIdentifier] ?: @"";
+    NSString *demo = attrs[NSVoiceDemoText] ?: @"";
+    if (name.length > 0) {
+      [voiceList addObject:@{
+        @"name": name,
+        @"lang": lang,
+        @"example": demo
+      }];
+    }
+  }
+
+  resolve(voiceList);
 }
 
 @end

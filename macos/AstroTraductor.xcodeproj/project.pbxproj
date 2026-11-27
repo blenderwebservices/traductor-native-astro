@@ -343,6 +343,10 @@
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"-framework",
+					"Carbon",
+					"-framework",
+					"Vision",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "org.reactjs.native.$(PRODUCT_NAME:rfc1034identifier)";
 				PRODUCT_NAME = Citas;
@@ -364,6 +368,10 @@
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"-framework",
+					"Carbon",
+					"-framework",
+					"Vision",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "org.reactjs.native.$(PRODUCT_NAME:rfc1034identifier)";
 				PRODUCT_NAME = Citas;
@@ -387,6 +395,10 @@
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"-framework",
+					"Carbon",
+					"-framework",
+					"Vision",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "com.astro.traductor.native";
 				PRODUCT_NAME = Astro;
@@ -410,6 +422,10 @@
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"-framework",
+					"Carbon",
+					"-framework",
+					"Vision",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "com.astro.traductor.native";
 				PRODUCT_NAME = Astro;
