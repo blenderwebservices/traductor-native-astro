@@ -57,3 +57,4 @@ hdiutil create \
 
 rm -rf "$STAGE_DIR"
 echo "✅ DMG generado en: $DMG_PATH"
+
