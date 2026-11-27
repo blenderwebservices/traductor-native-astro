@@ -1,0 +1,36 @@
+{
+  "name": "AstroTraductor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Astro — Traductor Universal Nativo para macOS con react-native-macos",
+  "scripts": {
+    "macos": "react-native run-macos",
+    "start": "react-native start",
+    "mac:dmg": "bash scripts/build-dmg.sh",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "^2.2.0",
+    "react": "19.0.0",
+    "react-native": "0.79.6",
+    "react-native-macos": "^0.79.4",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@babel/preset-env": "^7.25.3",
+    "@babel/runtime": "^7.25.0",
+    "@react-native-community/cli": "18.0.0",
+    "@react-native/babel-preset": "0.79.6",
+    "@react-native/eslint-config": "0.79.6",
+    "@react-native/metro-config": "0.79.6",
+    "@react-native/typescript-config": "0.79.6",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.0.0",
+    "typescript": "5.0.4"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
