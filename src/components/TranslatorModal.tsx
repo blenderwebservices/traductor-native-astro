@@ -582,6 +582,8 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
 const styles = StyleSheet.create({
   windowContainer: {
     flex: 1,
+    width: 680,
+    height: 480,
     borderRadius: 16,
     overflow: 'hidden',
     borderWidth: 1,

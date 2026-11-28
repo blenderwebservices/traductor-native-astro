@@ -24,6 +24,7 @@ export const App: React.FC = () => {
 
 const styles = StyleSheet.create({
   rootContainer: {
+    flex: 1,
     width: 680,
     height: 480,
     backgroundColor: 'transparent',

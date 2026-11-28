@@ -103,6 +103,11 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
     [self registerGlobalShortcuts];
     [self startDoubleCmdMonitor];
     [self setupStatusItem];
+
+    // 8. Presentar ventana al inicio centrada
+    [self.window center];
+    [self.window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
   }
 }
 
@@ -170,6 +175,12 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
 }
 
 - (void)windowDidResignKeyNotification:(NSNotification *)notification {
+  // Solo ocultar si la ventana ya fue activada por el usuario al menos una vez y no está fijada
+  static BOOL hasBeenActive = NO;
+  if (!hasBeenActive) {
+    hasBeenActive = YES;
+    return;
+  }
   if (!self.isWindowPinned) {
     [self hideWindow];
   }
