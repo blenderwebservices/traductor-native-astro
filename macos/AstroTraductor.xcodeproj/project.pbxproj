@@ -344,9 +344,9 @@
 					"-ObjC",
 					"-lc++",
 					"-framework",
-					"Carbon",
+					Carbon,
 					"-framework",
-					"Vision",
+					Vision,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "org.reactjs.native.$(PRODUCT_NAME:rfc1034identifier)";
 				PRODUCT_NAME = Citas;
@@ -369,9 +369,9 @@
 					"-ObjC",
 					"-lc++",
 					"-framework",
-					"Carbon",
+					Carbon,
 					"-framework",
-					"Vision",
+					Vision,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "org.reactjs.native.$(PRODUCT_NAME:rfc1034identifier)";
 				PRODUCT_NAME = Citas;
@@ -396,11 +396,11 @@
 					"-ObjC",
 					"-lc++",
 					"-framework",
-					"Carbon",
+					Carbon,
 					"-framework",
-					"Vision",
+					Vision,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "com.astro.traductor.native";
+				PRODUCT_BUNDLE_IDENTIFIER = com.astro.traductor.native;
 				PRODUCT_NAME = Astro;
 				SDKROOT = macosx;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -423,11 +423,11 @@
 					"-ObjC",
 					"-lc++",
 					"-framework",
-					"Carbon",
+					Carbon,
 					"-framework",
-					"Vision",
+					Vision,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "com.astro.traductor.native";
+				PRODUCT_BUNDLE_IDENTIFIER = com.astro.traductor.native;
 				PRODUCT_NAME = Astro;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;

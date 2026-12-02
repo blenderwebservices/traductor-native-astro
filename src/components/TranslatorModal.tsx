@@ -153,11 +153,16 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
 
     // Listen to native onWindowFocus (clic en ventana fijada con Always on Top / Cmd+Tab)
     const focusSub = AstroNative.onWindowFocus((data) => {
+      refreshAccessibility();
       if (data.text && data.text.trim().length > 0) {
         applyClipboardText(data.text, data.changeCount);
       } else {
         checkClipboardOnFocus(data.changeCount);
       }
+    });
+
+    const accessSub = AstroNative.onAccessibilityChanged(({ isTrusted }) => {
+      setHasAccessibility(isTrusted);
     });
 
     return () => {
@@ -167,9 +172,20 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
       if (focusSub && typeof focusSub.remove === 'function') {
         focusSub.remove();
       }
+      if (accessSub && typeof accessSub.remove === 'function') {
+        accessSub.remove();
+      }
       if (speakTimerRef.current) clearTimeout(speakTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (hasAccessibility) return;
+    const interval = setInterval(() => {
+      refreshAccessibility();
+    }, 2000);
+    return () => clearInterval(interval);
+  }, [hasAccessibility, refreshAccessibility]);
 
   const handleTextChange = (text: string) => {
     setSourceText(text);

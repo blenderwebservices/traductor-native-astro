@@ -458,10 +458,39 @@ RCT_EXPORT_MODULE(NativeAstroControl);
                                            selector:@selector(handleWindowDidBecomeKeyNotification:)
                                                name:@"AstroWindowDidBecomeKey"
                                              object:nil];
+  [[NSNotificationCenter defaultCenter] addObserver:self
+                                           selector:@selector(handleAccessibilityStateMayHaveChanged:)
+                                               name:NSApplicationDidBecomeActiveNotification
+                                             object:nil];
+  [[NSNotificationCenter defaultCenter] addObserver:self
+                                           selector:@selector(handleAccessibilityStateMayHaveChanged:)
+                                               name:NSWindowDidBecomeKeyNotification
+                                             object:nil];
+  [[NSDistributedNotificationCenter defaultCenter] addObserver:self
+                                                      selector:@selector(handleDistributedAccessibilityNotification:)
+                                                          name:@"com.apple.accessibility.api"
+                                                        object:nil];
 }
 
 - (void)stopObserving {
   [[NSNotificationCenter defaultCenter] removeObserver:self];
+  [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)emitAccessibilityState {
+  NSDictionary *options = @{(__bridge id)kAXTrustedCheckOptionPrompt: @(NO)};
+  BOOL isTrusted = AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+  [self sendEventWithName:@"onAccessibilityChanged" body:@{@"isTrusted": @(isTrusted)}];
+}
+
+- (void)handleAccessibilityStateMayHaveChanged:(NSNotification *)notif {
+  [self emitAccessibilityState];
+}
+
+- (void)handleDistributedAccessibilityNotification:(NSNotification *)notif {
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [self emitAccessibilityState];
+  });
 }
 
 - (void)handleShowWithTextNotification:(NSNotification *)notif {

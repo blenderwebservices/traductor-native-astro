@@ -6,6 +6,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # Buscar imagen fuente del icono en assets/
 SOURCE_IMAGE=""
 for candidate in \
+  "$ROOT_DIR/assets/logo Astro traductor.png" \
   "$ROOT_DIR/assets/icon-source.png" \
   "$ROOT_DIR/assets/icon-source.jpg" \
   "$ROOT_DIR/assets/icon-source.jpeg"; do
@@ -75,7 +76,48 @@ NSRect(x: 0, y: 0, width: size, height: size).fill()
 
 let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
 path.addClip()
-srcImage.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+
+// Recortar automáticamente márgenes transparentes si la imagen tiene canal alfa
+var sourceCropRect = NSRect(origin: .zero, size: srcImage.size)
+if let tiffData = srcImage.tiffRepresentation,
+   let srcBitmap = NSBitmapImageRep(data: tiffData),
+   srcBitmap.hasAlpha {
+    let w = srcBitmap.pixelsWide
+    let h = srcBitmap.pixelsHigh
+    var minX = w, maxX = -1, minY = h, maxY = -1
+    for y in 0..<h {
+        for x in 0..<w {
+            if let color = srcBitmap.colorAt(x: x, y: y), color.alphaComponent > 0.04 {
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+            }
+        }
+    }
+    if maxX >= minX && maxY >= minY {
+        let scaleX = srcImage.size.width / CGFloat(w)
+        let scaleY = srcImage.size.height / CGFloat(h)
+        // NSBitmapImageRep y=0 es arriba; NSImage fromRect y=0 es abajo
+        let cropX = CGFloat(minX) * scaleX
+        let cropW = CGFloat(maxX - minX + 1) * scaleX
+        let cropH = CGFloat(maxY - minY + 1) * scaleY
+        let cropY = srcImage.size.height - CGFloat(maxY + 1) * scaleY
+        sourceCropRect = NSRect(x: cropX, y: cropY, width: cropW, height: cropH)
+    }
+}
+
+// Aspect-fill centrado para evitar distorsión si el recorte no es 1:1 exacto
+let aspect = sourceCropRect.width / max(sourceCropRect.height, 1)
+var drawRect = rect
+if aspect > 1 {
+    let newW = rect.height * aspect
+    drawRect = NSRect(x: rect.midX - newW / 2, y: rect.minY, width: newW, height: rect.height)
+} else if aspect < 1 {
+    let newH = rect.width / aspect
+    drawRect = NSRect(x: rect.minX, y: rect.midY - newH / 2, width: rect.width, height: newH)
+}
+srcImage.draw(in: drawRect, from: sourceCropRect, operation: .sourceOver, fraction: 1.0)
 
 NSGraphicsContext.restoreGraphicsState()
 

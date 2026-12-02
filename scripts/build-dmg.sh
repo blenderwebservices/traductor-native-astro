@@ -34,6 +34,9 @@ if [ ! -d "$APP_PATH" ]; then
   exit 1
 fi
 
+echo "▶ Aplicando firma ad-hoc a Astro.app para compatibilidad con TCC/Accesibilidad..."
+codesign --force --deep --sign - "$APP_PATH"
+
 STAGE_DIR="dist/dmg_stage"
 TIMESTAMP="$(date +"%Y.%m.%d.%H%M")"
 DMG_NAME="Astro-1.0.${TIMESTAMP}.dmg"

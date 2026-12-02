@@ -49,6 +49,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setVoices(sysVoices);
       }
     }).catch(() => {});
+    const accessSub = AstroNative.onAccessibilityChanged(({ isTrusted }) => {
+      setHasAccessibility(isTrusted);
+    });
+    return () => {
+      if (accessSub && typeof accessSub.remove === 'function') {
+        accessSub.remove();
+      }
+    };
   }, [settings, visible]);
 
   const handleTestConnection = async () => {
