@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, Pressable, StyleSheet, Modal, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, Pressable, StyleSheet, ScrollView } from 'react-native';
 import { HistoryItem } from '../types';
 
 interface HistoryModalProps {
@@ -30,14 +30,15 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
+  if (!visible) return null;
+
   return (
-    <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View
-          style={[styles.modalBox, isDark ? styles.modalDark : styles.modalLight]}
-          onStartShouldSetResponder={() => true}
-        >
+    <View style={styles.overlay}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+      <View
+        style={[styles.modalBox, isDark ? styles.modalDark : styles.modalLight]}
+        onStartShouldSetResponder={() => true}
+      >
           {/* Header */}
           <View style={[styles.header, isDark ? styles.borderDark : styles.borderLight]}>
             <View style={styles.titleRow}>
@@ -151,29 +152,24 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
               <Text style={styles.closeBtnText}>Cerrar</Text>
             </TouchableOpacity>
           </View>
-        </View>
       </View>
-    </Modal>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   overlay: {
-    flex: 1,
+    ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'center',
     alignItems: 'center',
+    zIndex: 100,
   },
   modalBox: {
     width: 580,
     maxHeight: 400,
     borderRadius: 14,
     borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.4,
-    shadowRadius: 20,
-    elevation: 10,
     overflow: 'hidden',
   },
   modalDark: {

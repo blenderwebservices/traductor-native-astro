@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, Pressable, TextInput, StyleSheet, Modal, ScrollView, ActivityIndicator, Linking } from 'react-native';
+import { View, Text, TouchableOpacity, Pressable, TextInput, StyleSheet, ScrollView, ActivityIndicator, Linking } from 'react-native';
 import { AIProvider, AppSettings, LanguageCode, VoiceOption } from '../types';
 import { LANGUAGES, aiService } from '../services/aiService';
 import AstroNative from '../native/nativeModules';
@@ -93,14 +93,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return v.name.toLowerCase().includes(q) || v.lang.toLowerCase().includes(q);
   });
 
+  if (!visible) return null;
+
   return (
-    <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View
-          style={[styles.modalBox, isDark ? styles.modalDark : styles.modalLight]}
-          onStartShouldSetResponder={() => true}
-        >
+    <View style={styles.overlay}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+      <View
+        style={[styles.modalBox, isDark ? styles.modalDark : styles.modalLight]}
+        onStartShouldSetResponder={() => true}
+      >
           {/* Header */}
           <View style={[styles.header, isDark ? styles.borderDark : styles.borderLight]}>
             <View style={styles.titleRow}>
@@ -127,7 +128,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <Text style={[styles.accessTitle, isDark ? styles.textDark : styles.textLight]}>
                       Permisos de Accesibilidad macOS
                     </Text>
-                    <Text style={{ fontSize: 9, fontFamily: 'monospace', color: isDark ? '#94a3b8' : '#64748b' }}>
+                    <Text style={{ fontSize: 9, fontFamily: 'Menlo', color: isDark ? '#94a3b8' : '#64748b' }}>
                       ID: com.astro.traductor
                     </Text>
                   </View>
@@ -534,28 +535,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </View>
           </View>
         </View>
-      </View>
 
-      {/* Voice Selection Modal */}
+      {/* Voice Selection Overlay */}
       {voicePickerTarget && (
-        <Modal
-          transparent
-          animationType="fade"
-          visible={true}
-          onRequestClose={() => setVoicePickerTarget(null)}
-        >
-          <View style={styles.voicePickerOverlay}>
-            <Pressable
-              style={StyleSheet.absoluteFill}
-              onPress={() => setVoicePickerTarget(null)}
-            />
-            <View
-              style={[
-                styles.voicePickerBox,
-                isDark ? styles.voicePickerBoxDark : styles.voicePickerBoxLight,
-              ]}
-              onStartShouldSetResponder={() => true}
-            >
+        <View style={styles.voicePickerOverlay}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setVoicePickerTarget(null)}
+          />
+          <View
+            style={[
+              styles.voicePickerBox,
+              isDark ? styles.voicePickerBoxDark : styles.voicePickerBoxLight,
+            ]}
+            onStartShouldSetResponder={() => true}
+          >
               <View style={[styles.voicePickerHeader, isDark ? styles.borderDark : styles.borderLight]}>
                 <View>
                   <Text style={[styles.voicePickerTitle, isDark ? styles.textDark : styles.textLight]}>
@@ -643,31 +637,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   );
                 })}
               </ScrollView>
-            </View>
           </View>
-        </Modal>
+        </View>
       )}
-    </Modal>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   overlay: {
-    flex: 1,
+    ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'center',
     alignItems: 'center',
+    zIndex: 100,
   },
   modalBox: {
     width: 600,
     maxHeight: 440,
     borderRadius: 14,
     borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.4,
-    shadowRadius: 20,
-    elevation: 10,
     overflow: 'hidden',
   },
   modalDark: {
@@ -1045,7 +1034,7 @@ const styles = StyleSheet.create({
   },
   kbd: {
     fontSize: 10,
-    fontFamily: 'monospace',
+    fontFamily: 'Menlo',
     fontWeight: '700',
     color: '#3b82f6',
   },
@@ -1082,10 +1071,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   voicePickerOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
     justifyContent: 'center',
     alignItems: 'center',
+    zIndex: 110,
   },
   voicePickerBox: {
     width: 480,

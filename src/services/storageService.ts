@@ -7,7 +7,7 @@ const HISTORY_KEY = '@astro_translator_history';
 export const defaultSettings: AppSettings = {
   provider: 'local',
   geminiApiKey: '',
-  geminiModel: 'gemini-3.8-flash',
+  geminiModel: 'gemini-2.0-flash',
   openaiApiKey: '',
   openaiModel: 'gpt-4o-mini',
   defaultTargetLang: 'es',

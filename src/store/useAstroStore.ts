@@ -181,7 +181,7 @@ export const useAstroStore = create<AstroState>((set, get) => ({
         originalText: textToTranslate,
         translatedText: result.translatedText,
         sourceLang: sLang,
-        targetLang: tLang,
+        targetLang: get().targetLang,
         detectedLang: get().detectedLang,
         tone: sTone,
         isDictionary: result.isDictionary,

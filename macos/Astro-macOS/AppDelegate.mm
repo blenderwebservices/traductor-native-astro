@@ -3,12 +3,53 @@
 #import <Carbon/Carbon.h>
 #import <Vision/Vision.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <objc/runtime.h>
 
 #import <React/RCTBridgeModule.h>
 #import <React/RCTBundleURLProvider.h>
 #import <React/RCTRootView.h>
 #import <React/RCTEventEmitter.h>
+#import <React/RCTView.h>
 #import <ReactAppDependencyProvider/RCTAppDependencyProvider.h>
+
+// =============================================================
+// PARCHE DEFENSIVO: Protección contra NULL CGColor en RCTView (react-native-macos)
+// =============================================================
+@interface RCTView (AstroSafeShadow)
+@end
+
+@implementation RCTView (AstroSafeShadow)
+
++ (void)load {
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    SEL origSel = NSSelectorFromString(@"didUpdateShadow");
+    SEL swizzledSel = @selector(astro_didUpdateShadow);
+    Method origMethod = class_getInstanceMethod(self, origSel);
+    Method swizzledMethod = class_getInstanceMethod(self, swizzledSel);
+    if (origMethod && swizzledMethod) {
+      method_exchangeImplementations(origMethod, swizzledMethod);
+    }
+  });
+}
+
+- (void)astro_didUpdateShadow {
+  if (self.shadowColor == NULL) {
+    if (self.shadowOpacity <= 0.0) {
+      [self setShadow:nil];
+      return;
+    }
+    NSShadow *shadow = [NSShadow new];
+    shadow.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:self.shadowOpacity];
+    shadow.shadowOffset = self.shadowOffset;
+    shadow.shadowBlurRadius = self.shadowRadius;
+    [self setShadow:shadow];
+    return;
+  }
+  [self astro_didUpdateShadow];
+}
+
+@end
 
 static AppDelegate *gAppDelegate = nil;
 static EventHotKeyRef gHotKeyD = NULL;
@@ -49,6 +90,8 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
   self.initialProps = @{};
   self.dependencyProvider = [RCTAppDependencyProvider new];
   self.isWindowPinned = NO;
+  self.lastAstroClipboardChangeCount = -1;
+  self.suppressNextFocusClipboardCheck = NO;
 
   [super applicationDidFinishLaunching:notification];
 
@@ -93,10 +136,14 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
       rootView.layer.backgroundColor = [NSColor clearColor].CGColor;
     }
 
-    // 6. Listener de pérdida de foco (comportamiento de ventana efímera)
+    // 6. Listeners de pérdida y recuperación de foco
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(windowDidResignKeyNotification:)
                                                  name:NSWindowDidResignKeyNotification
+                                               object:self.window];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(windowDidBecomeKeyNotification:)
+                                                 name:NSWindowDidBecomeKeyNotification
                                                object:self.window];
 
     // 7. Registro de atajos de teclado globales y listeners
@@ -119,13 +166,18 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
   }
 
   NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Astro"];
-  [menu addItemWithTitle:@"Abrir Traductor (Cmd+Alt+D)" action:@selector(showWindowAndCaptureText) keyEquivalent:@""];
-  [menu addItemWithTitle:@"Capturar Texto de Pantalla (OCR)" action:@selector(triggerScreenOCR) keyEquivalent:@""];
-  [menu addItemWithTitle:@"Fijar Ventana (Pin 📌)" action:@selector(togglePinFromMenu:) keyEquivalent:@""];
+  NSMenuItem *openItem = [menu addItemWithTitle:@"Abrir Traductor (Cmd+Alt+D)" action:@selector(showWindowAndCaptureText) keyEquivalent:@""];
+  openItem.target = self;
+  NSMenuItem *ocrItem = [menu addItemWithTitle:@"Capturar Texto de Pantalla (OCR)" action:@selector(triggerScreenOCR) keyEquivalent:@""];
+  ocrItem.target = self;
+  NSMenuItem *pinItem = [menu addItemWithTitle:@"Fijar Ventana (Pin 📌)" action:@selector(togglePinFromMenu:) keyEquivalent:@""];
+  pinItem.target = self;
   [menu addItem:[NSMenuItem separatorItem]];
-  [menu addItemWithTitle:@"Permisos de Accesibilidad" action:@selector(openAccessibilityPrefs) keyEquivalent:@""];
+  NSMenuItem *accessItem = [menu addItemWithTitle:@"Permisos de Accesibilidad" action:@selector(openAccessibilityPrefs) keyEquivalent:@""];
+  accessItem.target = self;
   [menu addItem:[NSMenuItem separatorItem]];
-  [menu addItemWithTitle:@"Salir de Astro" action:@selector(terminateApp) keyEquivalent:@"q"];
+  NSMenuItem *quitItem = [menu addItemWithTitle:@"Salir de Astro" action:@selector(terminateApp) keyEquivalent:@"q"];
+  quitItem.target = self;
 
   self.statusItem.menu = menu;
 }
@@ -175,6 +227,7 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
 }
 
 - (void)windowDidResignKeyNotification:(NSNotification *)notification {
+  self.suppressNextFocusClipboardCheck = NO;
   // Solo ocultar si la ventana ya fue activada por el usuario al menos una vez y no está fijada
   static BOOL hasBeenActive = NO;
   if (!hasBeenActive) {
@@ -184,6 +237,27 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
   if (!self.isWindowPinned) {
     [self hideWindow];
   }
+}
+
+- (void)windowDidBecomeKeyNotification:(NSNotification *)notification {
+  if (self.suppressNextFocusClipboardCheck) {
+    self.suppressNextFocusClipboardCheck = NO;
+    return;
+  }
+
+  NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+  NSInteger changeCount = [pasteboard changeCount];
+  if (changeCount == self.lastAstroClipboardChangeCount) {
+    return;
+  }
+
+  NSString *clipboardText = [pasteboard stringForType:NSPasteboardTypeString] ?: @"";
+  [[NSNotificationCenter defaultCenter] postNotificationName:@"AstroWindowDidBecomeKey"
+                                                      object:nil
+                                                    userInfo:@{
+                                                      @"text": clipboardText,
+                                                      @"changeCount": @(changeCount)
+                                                    }];
 }
 
 - (void)showWindowAndCaptureText {
@@ -206,13 +280,19 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
 
   // 2. Esperar 80ms para que se copie el texto al NSPasteboard
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-    NSString *captured = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString] ?: @"";
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    NSInteger changeCount = [pasteboard changeCount];
+    NSString *captured = [pasteboard stringForType:NSPasteboardTypeString] ?: @"";
+    self.suppressNextFocusClipboardCheck = !(self.window && [self.window isKeyWindow]);
     [self showWindow];
 
     // Emitir evento a JavaScript
     [[NSNotificationCenter defaultCenter] postNotificationName:@"AstroShowWithText"
                                                         object:nil
-                                                      userInfo:@{@"text": captured}];
+                                                      userInfo:@{
+                                                        @"text": captured,
+                                                        @"changeCount": @(changeCount)
+                                                      }];
   });
 }
 
@@ -294,6 +374,7 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
       }
       NSString *recognizedText = [lines componentsJoinedByString:@"\n"];
       dispatch_async(dispatch_get_main_queue(), ^{
+        self.suppressNextFocusClipboardCheck = !(self.window && [self.window isKeyWindow]);
         [self showWindow];
         [[NSNotificationCenter defaultCenter] postNotificationName:@"AstroShowWithText"
                                                             object:nil
@@ -365,13 +446,17 @@ RCT_EXPORT_MODULE(NativeAstroControl);
 }
 
 - (NSArray<NSString *> *)supportedEvents {
-  return @[@"onShowWithText", @"onAccessibilityChanged"];
+  return @[@"onShowWithText", @"onWindowFocus", @"onAccessibilityChanged"];
 }
 
 - (void)startObserving {
   [[NSNotificationCenter defaultCenter] addObserver:self
                                            selector:@selector(handleShowWithTextNotification:)
                                                name:@"AstroShowWithText"
+                                             object:nil];
+  [[NSNotificationCenter defaultCenter] addObserver:self
+                                           selector:@selector(handleWindowDidBecomeKeyNotification:)
+                                               name:@"AstroWindowDidBecomeKey"
                                              object:nil];
 }
 
@@ -381,7 +466,18 @@ RCT_EXPORT_MODULE(NativeAstroControl);
 
 - (void)handleShowWithTextNotification:(NSNotification *)notif {
   NSString *text = notif.userInfo[@"text"] ?: @"";
-  [self sendEventWithName:@"onShowWithText" body:@{@"text": text}];
+  NSNumber *changeCount = notif.userInfo[@"changeCount"];
+  if (changeCount) {
+    [self sendEventWithName:@"onShowWithText" body:@{@"text": text, @"changeCount": changeCount}];
+  } else {
+    [self sendEventWithName:@"onShowWithText" body:@{@"text": text}];
+  }
+}
+
+- (void)handleWindowDidBecomeKeyNotification:(NSNotification *)notif {
+  NSString *text = notif.userInfo[@"text"] ?: @"";
+  NSNumber *changeCount = notif.userInfo[@"changeCount"] ?: @(-1);
+  [self sendEventWithName:@"onWindowFocus" body:@{@"text": text, @"changeCount": changeCount}];
 }
 
 RCT_EXPORT_METHOD(showWindow) {
@@ -475,10 +571,14 @@ RCT_EXPORT_METHOD(replaceActiveSelection:(NSString *)text resolve:(RCTPromiseRes
   NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
   [pasteboard clearContents];
   [pasteboard setString:text forType:NSPasteboardTypeString];
+  NSInteger copiedChangeCount = [pasteboard changeCount];
 
-  // 2. Ocultar ventana de Astro
+  // 2. Registrar changeCount propio y ocultar ventana de Astro
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (gAppDelegate) [gAppDelegate hideWindow];
+    if (gAppDelegate) {
+      gAppDelegate.lastAstroClipboardChangeCount = copiedChangeCount;
+      [gAppDelegate hideWindow];
+    }
   });
 
   // 3. Esperar 90ms para que la app previa retome el foco y simular Cmd+V
@@ -502,6 +602,12 @@ RCT_EXPORT_METHOD(copyToClipboard:(NSString *)text) {
     NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
     [pasteboard clearContents];
     [pasteboard setString:text forType:NSPasteboardTypeString];
+    NSInteger copiedChangeCount = [pasteboard changeCount];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (gAppDelegate) {
+        gAppDelegate.lastAstroClipboardChangeCount = copiedChangeCount;
+      }
+    });
   }
 }
 

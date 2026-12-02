@@ -11,7 +11,7 @@ import {
 import { AppSettings, DictionaryEntry, HistoryItem, LanguageCode, Tone } from '../types';
 import AstroNative from '../native/nativeModules';
 import { useAstroStore } from '../store/useAstroStore';
-import { LanguageBar } from './LanguageBar';
+import { LanguageBar, LanguagePickerOverlay } from './LanguageBar';
 import { TonePicker } from './TonePicker';
 import { DictionaryCard } from './DictionaryCard';
 import { ProofreadingCard } from './ProofreadingCard';
@@ -37,6 +37,7 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
     isOfflineFallback,
     settings,
     history,
+    isWindowPinned,
     setSourceText,
     setSourceLang,
     setTargetLang,
@@ -55,6 +56,7 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
   const [pasted, setPasted] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [pickerMode, setPickerMode] = useState<'source' | 'target' | null>(null);
   const [hasAccessibility, setHasAccessibility] = useState<boolean>(true);
   const [ocrError, setOcrError] = useState<string | null>(null);
   const [speakingTarget, setSpeakingTarget] = useState<'source' | 'target' | null>(null);
@@ -63,6 +65,12 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
   const debounceTimerRef = useRef<any>(null);
   const speakTimerRef = useRef<any>(null);
   const lastCopiedByAstroRef = useRef<string>('');
+  const lastHandledChangeCountRef = useRef<number>(-1);
+  const showSettingsRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    showSettingsRef.current = showSettings;
+  }, [showSettings]);
 
   const isUniversalEngine =
     settings.provider === 'local' ||
@@ -72,46 +80,92 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
   const refreshAccessibility = useCallback(() => {
     AstroNative.checkAccessibility().then((trusted) => {
       setHasAccessibility(trusted);
-    }).catch(() => {});
+    }).catch(() => { });
   }, []);
 
-  const checkClipboardOnFocus = useCallback(async () => {
-    try {
-      const clipboardText = await AstroNative.getClipboardText();
-      if (typeof clipboardText === 'string') {
-        const trimmed = clipboardText.trim();
-        if (trimmed.length > 0) {
-          if (trimmed === lastCopiedByAstroRef.current.trim()) {
-            return;
-          }
-          if (trimmed !== sourceText.trim()) {
-            setSourceText(clipboardText);
-            executeTranslation(clipboardText);
-          }
-        }
+  const applyClipboardText = useCallback(
+    (clipboardText: string, changeCount?: number) => {
+      if (showSettingsRef.current) {
+        return;
       }
-    } catch (e) {
-      console.warn('Error reading clipboard:', e);
-    }
-  }, [sourceText, executeTranslation, setSourceText]);
+      if (typeof clipboardText !== 'string') {
+        return;
+      }
+      const trimmed = clipboardText.trim();
+      if (trimmed.length === 0) {
+        return;
+      }
+      if (
+        typeof changeCount === 'number' &&
+        changeCount >= 0 &&
+        changeCount === lastHandledChangeCountRef.current
+      ) {
+        return;
+      }
+      if (trimmed === lastCopiedByAstroRef.current.trim()) {
+        if (typeof changeCount === 'number' && changeCount >= 0) {
+          lastHandledChangeCountRef.current = changeCount;
+        }
+        return;
+      }
+
+      if (typeof changeCount === 'number' && changeCount >= 0) {
+        lastHandledChangeCountRef.current = changeCount;
+      }
+
+      const currentSource = useAstroStore.getState().sourceText;
+      if (trimmed !== currentSource.trim()) {
+        setSourceText(clipboardText);
+        executeTranslation(clipboardText);
+      }
+    },
+    [executeTranslation, setSourceText]
+  );
+
+  const checkClipboardOnFocus = useCallback(
+    async (changeCount?: number) => {
+      try {
+        const clipboardText = await AstroNative.getClipboardText();
+        applyClipboardText(clipboardText, changeCount);
+      } catch (e) {
+        console.warn('Error reading clipboard:', e);
+      }
+    },
+    [applyClipboardText]
+  );
 
   useEffect(() => {
     refreshAccessibility();
     AstroNative.setWindowPinned(!!settings.isWindowPinned);
 
-    // Listen to native onShowWithText
-    const sub = AstroNative.onShowWithText((data) => {
+    // Listen to native onShowWithText (atajos globales, barra de menú, OCR)
+    const showSub = AstroNative.onShowWithText((data) => {
+      if (typeof data.changeCount === 'number' && data.changeCount >= 0) {
+        lastHandledChangeCountRef.current = data.changeCount;
+      }
       if (data.text) {
         setSourceText(data.text);
         executeTranslation(data.text);
       } else {
-        checkClipboardOnFocus();
+        checkClipboardOnFocus(data.changeCount);
+      }
+    });
+
+    // Listen to native onWindowFocus (clic en ventana fijada con Always on Top / Cmd+Tab)
+    const focusSub = AstroNative.onWindowFocus((data) => {
+      if (data.text && data.text.trim().length > 0) {
+        applyClipboardText(data.text, data.changeCount);
+      } else {
+        checkClipboardOnFocus(data.changeCount);
       }
     });
 
     return () => {
-      if (sub && typeof sub.remove === 'function') {
-        sub.remove();
+      if (showSub && typeof showSub.remove === 'function') {
+        showSub.remove();
+      }
+      if (focusSub && typeof focusSub.remove === 'function') {
+        focusSub.remove();
       }
       if (speakTimerRef.current) clearTimeout(speakTimerRef.current);
     };
@@ -123,7 +177,7 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
 
     debounceTimerRef.current = setTimeout(() => {
       executeTranslation(text);
-    }, 250);
+    }, 350);
   };
 
   const handleAutoReplace = async () => {
@@ -216,24 +270,17 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
         targetLang={targetLang}
         detectedLang={detectedLang}
         isTargetPinned={!!settings.isTargetPinned}
-        isWindowPinned={!!settings.isWindowPinned}
+        isWindowPinned={isWindowPinned}
         isDark={isDark}
         isTranslating={isTranslating}
         providerLabel={
           settings.provider === 'gemini'
             ? (settings.geminiModel || 'gemini-2.0-flash')
             : settings.provider === 'openai'
-            ? (settings.openaiModel || 'gpt-4o-mini')
-            : 'Motor Neuronal'
+              ? (settings.openaiModel || 'gpt-4o-mini')
+              : 'Motor Neuronal'
         }
-        onSelectSource={(lang) => {
-          setSourceLang(lang);
-          if (sourceText) executeTranslation(sourceText, lang, targetLang, tone);
-        }}
-        onSelectTarget={(lang) => {
-          setTargetLang(lang);
-          if (sourceText) executeTranslation(sourceText, sourceLang, lang, tone);
-        }}
+        onOpenPicker={setPickerMode}
         onSwapLanguages={swapLanguages}
         onToggleTargetPin={toggleTargetPin}
         onToggleWindowPin={toggleWindowPin}
@@ -537,11 +584,28 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
             {isTranslating
               ? '⚡ IA Procesando...'
               : isOfflineFallback && isUniversalEngine
-              ? '🟠 Modo Offline • Local'
-              : `🟢 IA Activa • ${settings.provider === 'gemini' ? (settings.geminiModel || 'gemini-2.0-flash') : settings.provider === 'openai' ? (settings.openaiModel || 'gpt-4o-mini') : 'Universal'}`}
+                ? '🟠 Modo Offline • Local'
+                : `🟢 IA Activa • ${settings.provider === 'gemini' ? (settings.geminiModel || 'gemini-2.0-flash') : settings.provider === 'openai' ? (settings.openaiModel || 'gpt-4o-mini') : 'Universal'}`}
           </Text>
         </TouchableOpacity>
       </View>
+
+      {/* Language Picker Overlay */}
+      <LanguagePickerOverlay
+        mode={pickerMode}
+        sourceLang={sourceLang}
+        targetLang={targetLang}
+        isDark={isDark}
+        onSelectSource={(lang) => {
+          setSourceLang(lang);
+          if (sourceText) executeTranslation(sourceText, lang, targetLang, tone);
+        }}
+        onSelectTarget={(lang) => {
+          setTargetLang(lang);
+          if (sourceText) executeTranslation(sourceText, sourceLang, lang, tone);
+        }}
+        onClose={() => setPickerMode(null)}
+      />
 
       {/* Settings Modal */}
       <SettingsModal
@@ -587,11 +651,6 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     overflow: 'hidden',
     borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 16 },
-    shadowOpacity: 0.45,
-    shadowRadius: 30,
-    elevation: 20,
   },
   windowDark: {
     backgroundColor: 'rgba(15, 23, 42, 0.94)',
@@ -763,7 +822,7 @@ const styles = StyleSheet.create({
   },
   kbd: {
     fontSize: 9,
-    fontFamily: 'monospace',
+    fontFamily: 'Menlo',
     backgroundColor: 'rgba(150, 150, 150, 0.2)',
     paddingHorizontal: 4,
     paddingVertical: 1,

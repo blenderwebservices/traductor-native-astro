@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, Pressable, StyleSheet, Modal } from 'react-native';
+import React from 'react';
+import { View, Text, TouchableOpacity, Pressable, StyleSheet, ScrollView } from 'react-native';
 import { LanguageCode } from '../types';
 import { LANGUAGES } from '../services/aiService';
 
@@ -12,8 +12,7 @@ interface LanguageBarProps {
   isDark: boolean;
   isTranslating?: boolean;
   providerLabel?: string;
-  onSelectSource: (lang: LanguageCode) => void;
-  onSelectTarget: (lang: LanguageCode) => void;
+  onOpenPicker: (mode: 'source' | 'target') => void;
   onSwapLanguages: () => void;
   onToggleTargetPin: () => void;
   onToggleWindowPin: () => void;
@@ -29,17 +28,13 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
   isWindowPinned,
   isDark,
   isTranslating = false,
-  providerLabel,
-  onSelectSource,
-  onSelectTarget,
+  onOpenPicker,
   onSwapLanguages,
   onToggleTargetPin,
   onToggleWindowPin,
   onOpenSettings,
   onOpenHistory,
 }) => {
-  const [pickerMode, setPickerMode] = useState<'source' | 'target' | null>(null);
-
   const getSourceDisplay = () => {
     if (sourceLang === 'auto') {
       if (detectedLang) {
@@ -68,7 +63,7 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
         {/* Source Language Button */}
         <TouchableOpacity
           activeOpacity={0.7}
-          onPress={() => setPickerMode('source')}
+          onPress={() => onOpenPicker('source')}
           style={[styles.langButton, isDark ? styles.langButtonDark : styles.langButtonLight]}
         >
           <Text style={[styles.langButtonText, isDark ? styles.textDark : styles.textLight]} numberOfLines={1}>
@@ -90,7 +85,7 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
         {/* Target Language Button */}
         <TouchableOpacity
           activeOpacity={0.7}
-          onPress={() => setPickerMode('target')}
+          onPress={() => onOpenPicker('target')}
           style={[styles.langButton, isDark ? styles.langButtonDark : styles.langButtonLight]}
         >
           <Text style={[styles.langButtonText, isDark ? styles.textDark : styles.textLight]} numberOfLines={1}>
@@ -172,72 +167,85 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
           <Text style={styles.actionIcon}>⚙️</Text>
         </TouchableOpacity>
       </View>
+    </View>
+  );
+};
 
-      {/* Language Picker Dropdown Modal */}
-      {pickerMode && (
-        <Modal
-          transparent
-          animationType="fade"
-          visible={true}
-          onRequestClose={() => setPickerMode(null)}
-        >
-          <View style={styles.modalOverlay}>
-            <Pressable
-              style={StyleSheet.absoluteFill}
-              onPress={() => setPickerMode(null)}
-            />
-            <View
-              style={[
-                styles.dropdownContainer,
-                isDark ? styles.dropdownDark : styles.dropdownLight,
-              ]}
-            >
-              <Text style={[styles.dropdownTitle, isDark ? styles.textMutedDark : styles.textMutedLight]}>
-                {pickerMode === 'source' ? 'Seleccionar idioma de origen' : 'Seleccionar idioma de destino'}
-              </Text>
-              <View style={styles.optionsList}>
-                {LANGUAGES.filter((l) => (pickerMode === 'target' ? l.code !== 'auto' : true)).map(
-                  (lang) => {
-                    const isSelected =
-                      pickerMode === 'source'
-                        ? sourceLang === lang.code
-                        : targetLang === lang.code;
-                    return (
-                      <TouchableOpacity
-                        key={lang.code}
-                        style={[
-                          styles.optionItem,
-                          isSelected && (isDark ? styles.optionSelectedDark : styles.optionSelectedLight),
-                        ]}
-                        onPress={() => {
-                          if (pickerMode === 'source') {
-                            onSelectSource(lang.code);
-                          } else {
-                            onSelectTarget(lang.code);
-                          }
-                          setPickerMode(null);
-                        }}
-                      >
-                        <Text style={styles.optionFlag}>{lang.flag}</Text>
-                        <Text
-                          style={[
-                            styles.optionName,
-                            isDark ? styles.textDark : styles.textLight,
-                            isSelected && styles.optionNameSelected,
-                          ]}
-                        >
-                          {lang.name}
-                        </Text>
-                        {isSelected && <Text style={styles.checkIcon}>✓</Text>}
-                      </TouchableOpacity>
-                    );
-                  }
-                )}
-              </View>
-            </View>
+interface LanguagePickerOverlayProps {
+  mode: 'source' | 'target' | null;
+  sourceLang: LanguageCode;
+  targetLang: LanguageCode;
+  isDark: boolean;
+  onSelectSource: (lang: LanguageCode) => void;
+  onSelectTarget: (lang: LanguageCode) => void;
+  onClose: () => void;
+}
+
+export const LanguagePickerOverlay: React.FC<LanguagePickerOverlayProps> = ({
+  mode,
+  sourceLang,
+  targetLang,
+  isDark,
+  onSelectSource,
+  onSelectTarget,
+  onClose,
+}) => {
+  if (!mode) return null;
+
+  return (
+    <View style={styles.modalOverlay}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+      <View
+        style={[
+          styles.dropdownContainer,
+          isDark ? styles.dropdownDark : styles.dropdownLight,
+        ]}
+      >
+        <Text style={[styles.dropdownTitle, isDark ? styles.textMutedDark : styles.textMutedLight]}>
+          {mode === 'source' ? 'Seleccionar idioma de origen' : 'Seleccionar idioma de destino'}
+        </Text>
+        <ScrollView style={styles.optionsScroll}>
+          <View style={styles.optionsList}>
+            {LANGUAGES.filter((l) => (mode === 'target' ? l.code !== 'auto' : true)).map(
+              (lang) => {
+                const isSelected =
+                  mode === 'source'
+                    ? sourceLang === lang.code
+                    : targetLang === lang.code;
+                return (
+                  <TouchableOpacity
+                    key={lang.code}
+                    style={[
+                      styles.optionItem,
+                      isSelected && (isDark ? styles.optionSelectedDark : styles.optionSelectedLight),
+                    ]}
+                    onPress={() => {
+                      if (mode === 'source') {
+                        onSelectSource(lang.code);
+                      } else {
+                        onSelectTarget(lang.code);
+                      }
+                      onClose();
+                    }}
+                  >
+                    <Text style={styles.optionFlag}>{lang.flag}</Text>
+                    <Text
+                      style={[
+                        styles.optionName,
+                        isDark ? styles.textDark : styles.textLight,
+                        isSelected && styles.optionNameSelected,
+                      ]}
+                    >
+                      {lang.name}
+                    </Text>
+                    {isSelected && <Text style={styles.checkIcon}>✓</Text>}
+                  </TouchableOpacity>
+                );
+              }
+            )}
           </View>
-        </Modal>
-      )}
+        </ScrollView>
+      </View>
     </View>
   );
 };
@@ -380,21 +388,21 @@ const styles = StyleSheet.create({
     opacity: 1,
   },
   modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
     justifyContent: 'center',
     alignItems: 'center',
+    zIndex: 100,
   },
   dropdownContainer: {
     width: 280,
+    maxHeight: 380,
     borderRadius: 12,
     padding: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.3,
-    shadowRadius: 16,
-    elevation: 8,
     zIndex: 10,
+  },
+  optionsScroll: {
+    maxHeight: 320,
   },
   dropdownDark: {
     backgroundColor: '#1e293b',

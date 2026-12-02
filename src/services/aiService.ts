@@ -13,6 +13,8 @@ export const LANGUAGES = [
   { code: 'ru' as LanguageCode, name: 'Ruso', nativeName: 'Русский', flag: '🇷🇺' },
 ];
 
+const SUPPORTED_LANG_CODES = new Set<string>(LANGUAGES.map((l) => l.code));
+
 function createTimeoutSignal(ms: number): AbortSignal {
   if (typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).timeout === 'function') {
     return (AbortSignal as any).timeout(ms);
@@ -20,6 +22,72 @@ function createTimeoutSignal(ms: number): AbortSignal {
   const controller = new AbortController();
   setTimeout(() => controller.abort(), ms);
   return controller.signal;
+}
+
+function toMyMemoryLang(code: LanguageCode | 'Autodetect'): string {
+  if (code === 'auto' || code === 'Autodetect') return 'Autodetect';
+  if (code === 'zh') return 'zh-CN';
+  return code;
+}
+
+function normalizeDetectedCode(raw?: string): LanguageCode | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const base = raw.split('-')[0].toLowerCase().trim();
+  if (SUPPORTED_LANG_CODES.has(base) && base !== 'auto') {
+    return base as LanguageCode;
+  }
+  return undefined;
+}
+
+function decodeHtmlAndPercent(input: string): string {
+  let out = input
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;|&#x27;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+
+  if (out.includes('%20')) {
+    try {
+      out = decodeURIComponent(out);
+    } catch {
+      out = out.replace(/%20/g, ' ');
+    }
+  }
+  return out.trim();
+}
+
+function splitIntoChunks(text: string, maxLen = 420): string[] {
+  if (text.length <= maxLen) return [text];
+
+  const chunks: string[] = [];
+  const paragraphs = text.split(/(\n+)/);
+  let current = '';
+
+  for (const part of paragraphs) {
+    if (current.length + part.length <= maxLen) {
+      current += part;
+    } else {
+      if (current.trim()) chunks.push(current);
+      if (part.length <= maxLen) {
+        current = part;
+      } else {
+        // Dividir por oraciones o espacios
+        const words = part.split(/(\s+)/);
+        current = '';
+        for (const w of words) {
+          if (current.length + w.length <= maxLen) {
+            current += w;
+          } else {
+            if (current.trim()) chunks.push(current);
+            current = w;
+          }
+        }
+      }
+    }
+  }
+  if (current.trim()) chunks.push(current);
+  return chunks.length > 0 ? chunks : [text];
 }
 
 // Heurística local instantánea para conmutación inmediata de idioma
@@ -59,17 +127,37 @@ export function detectLanguageFast(text: string): 'es' | 'en' | 'fr' | 'de' | 'i
     return 'pt';
   }
 
-  return 'en';
+  return 'other';
+}
+
+interface MyMemoryResult {
+  translatedText: string;
+  detectedLang?: LanguageCode;
+  sameLanguageError?: boolean;
+  synonyms: string[];
 }
 
 export class AIService {
   private abortController: AbortController | null = null;
+  private cache = new Map<string, TranslationResponse>();
 
   public cancelOngoing(): void {
     if (this.abortController) {
       this.abortController.abort();
       this.abortController = null;
     }
+  }
+
+  private getCached(key: string): TranslationResponse | undefined {
+    return this.cache.get(key);
+  }
+
+  private setCached(key: string, value: TranslationResponse): void {
+    if (this.cache.size >= 100) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey) this.cache.delete(oldestKey);
+    }
+    this.cache.set(key, value);
   }
 
   public async translateStream({
@@ -98,11 +186,18 @@ export class AIService {
       return { translatedText: '' };
     }
 
-    // 1. Detección de idioma
+    // 1. Detección rápida de idioma
     let detected: LanguageCode = 'en';
+    let isAutoHeuristicUncertain = false;
+
     if (sourceLang === 'auto') {
       const fastDetect = detectLanguageFast(trimmed);
-      detected = (fastDetect === 'other' ? 'en' : fastDetect) as LanguageCode;
+      if (fastDetect === 'other') {
+        detected = 'en';
+        isAutoHeuristicUncertain = true;
+      } else {
+        detected = fastDetect as LanguageCode;
+      }
       if (onDetectedLanguage) {
         onDetectedLanguage(detected);
       }
@@ -123,7 +218,7 @@ export class AIService {
 
     // 3. Modos especiales
     const isSingleWord = !trimmed.includes(' ') && !trimmed.includes('\n') && trimmed.length < 35;
-    const isProofreading = detected === resolvedTarget;
+    const isProofreading = sourceLang !== 'auto' && detected === resolvedTarget;
 
     // Enrutar al proveedor seleccionado
     if (settings.provider === 'gemini' && settings.geminiApiKey?.trim()) {
@@ -156,10 +251,13 @@ export class AIService {
       });
     }
 
-    // Predeterminado: Motor Neuronal Universal (Zero-Config / Offline)
+    // Predeterminado: Motor Neuronal Universal (MyMemory API + respaldo GNMT + Free Dictionary API)
     return this.translateWithUniversalEngine({
       text: trimmed,
+      sourceLang,
       detected,
+      isAutoHeuristicUncertain,
+      isTargetPinned: !!settings.isTargetPinned,
       targetLang: resolvedTarget,
       tone,
       isSingleWord,
@@ -170,10 +268,138 @@ export class AIService {
     });
   }
 
-  // --- MOTOR NEURONAL UNIVERSAL (GNMT client=gtx + Free Dictionary API) ---
+  private async queryMyMemoryChunk(
+    chunk: string,
+    srcCode: LanguageCode | 'Autodetect',
+    dstCode: LanguageCode,
+    signal: AbortSignal
+  ): Promise<MyMemoryResult | null> {
+    const langpair = `${toMyMemoryLang(srcCode)}|${toMyMemoryLang(dstCode)}`;
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=${encodeURIComponent(langpair)}`;
+
+    const res = await fetch(url, { signal });
+    if (!res.ok) return null;
+
+    const data = await res.json();
+    const status = Number(data?.responseStatus);
+
+    if (status === 403 && typeof data?.responseDetails === 'string' && data.responseDetails.toUpperCase().includes('DISTINCT LANGUAGES')) {
+      return {
+        translatedText: '',
+        sameLanguageError: true,
+        synonyms: [],
+      };
+    }
+
+    if (status !== 200 || data?.quotaFinished === true) {
+      return null;
+    }
+
+    let translatedText = typeof data?.responseData?.translatedText === 'string'
+      ? decodeHtmlAndPercent(data.responseData.translatedText)
+      : '';
+
+    const synonyms: string[] = [];
+    if (Array.isArray(data?.matches)) {
+      const seen = new Set<string>();
+      for (const m of data.matches) {
+        if (typeof m?.translation === 'string') {
+          const cleaned = decodeHtmlAndPercent(m.translation);
+          if (cleaned && !seen.has(cleaned.toLowerCase())) {
+            seen.add(cleaned.toLowerCase());
+            synonyms.push(cleaned);
+          }
+        }
+      }
+      if (!translatedText && synonyms.length > 0) {
+        translatedText = synonyms[0];
+      }
+    }
+
+    const detectedLang = normalizeDetectedCode(data?.responseData?.detectedLanguage);
+
+    return {
+      translatedText,
+      detectedLang,
+      synonyms,
+    };
+  }
+
+  private async translateWithMyMemory(
+    text: string,
+    srcCode: LanguageCode | 'Autodetect',
+    dstCode: LanguageCode,
+    signal: AbortSignal
+  ): Promise<MyMemoryResult | null> {
+    const chunks = splitIntoChunks(text, 420);
+    const parts: string[] = [];
+    let detectedLang: LanguageCode | undefined;
+    let synonyms: string[] = [];
+
+    for (const chunk of chunks) {
+      if (signal.aborted) return null;
+      const res = await this.queryMyMemoryChunk(chunk, srcCode, dstCode, signal);
+      if (!res) return null;
+      if (res.sameLanguageError) {
+        return res;
+      }
+      if (!res.translatedText) return null;
+      parts.push(res.translatedText);
+      if (!detectedLang && res.detectedLang) {
+        detectedLang = res.detectedLang;
+      }
+      if (synonyms.length === 0 && res.synonyms.length > 0) {
+        synonyms = res.synonyms;
+      }
+    }
+
+    return {
+      translatedText: parts.join(' '),
+      detectedLang,
+      synonyms,
+    };
+  }
+
+  private async translateWithGoogleGtx(
+    text: string,
+    srcCode: LanguageCode,
+    dstCode: LanguageCode,
+    signal: AbortSignal
+  ): Promise<{ translatedText: string; detectedLang?: LanguageCode; partOfSpeech?: string; synonyms: string[] } | null> {
+    const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${
+      srcCode === 'auto' ? 'auto' : srcCode
+    }&tl=${dstCode}&dt=t&dt=bd&dt=rm&q=${encodeURIComponent(text)}`;
+
+    const response = await fetch(gtxUrl, { signal });
+    if (!response.ok) return null;
+
+    const data = await response.json();
+    let translatedText = '';
+    if (data?.[0] && Array.isArray(data[0])) {
+      translatedText = data[0].map((item: any) => item[0]).filter(Boolean).join('');
+    }
+    if (!translatedText) return null;
+
+    const detectedLang = normalizeDetectedCode(data?.[2]);
+    let partOfSpeech = '';
+    let synonyms: string[] = [];
+    if (data?.[1] && Array.isArray(data[1]) && data[1][0]) {
+      partOfSpeech = data[1][0][0] || '';
+      if (Array.isArray(data[1][0][1])) {
+        synonyms = data[1][0][1];
+      }
+    }
+
+    return { translatedText, detectedLang, partOfSpeech, synonyms };
+  }
+
+  // --- MOTOR NEURONAL UNIVERSAL (MyMemory API + respaldo GNMT + Free Dictionary API) ---
   private async translateWithUniversalEngine({
     text,
+    sourceLang,
     detected,
+    isAutoHeuristicUncertain,
+    isTargetPinned,
     targetLang,
     tone,
     isSingleWord,
@@ -183,7 +409,10 @@ export class AIService {
     onDetectedLanguage,
   }: {
     text: string;
+    sourceLang: LanguageCode;
     detected: LanguageCode;
+    isAutoHeuristicUncertain: boolean;
+    isTargetPinned: boolean;
     targetLang: LanguageCode;
     tone: Tone;
     isSingleWord: boolean;
@@ -194,7 +423,7 @@ export class AIService {
   }): Promise<TranslationResponse> {
     const lower = text.toLowerCase();
 
-    // 1. Modo Corrector (Proofreading: cuando origen == destino)
+    // 1. Modo Corrector (Proofreading: cuando origen explícito == destino)
     if (isProofreading) {
       let corrected = text;
       let explanation = 'No se detectaron errores ortográficos ni gramaticales. Estilo validado.';
@@ -231,94 +460,151 @@ export class AIService {
       };
     }
 
-    // 2. Traducción Neuronal vía GNMT (client=gtx)
-    let translated = '';
-    let dictData: DictionaryEntry | undefined = undefined;
-
-    try {
-      const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${
-        detected === 'auto' ? 'auto' : detected
-      }&tl=${targetLang}&dt=t&dt=bd&dt=rm&q=${encodeURIComponent(text)}`;
-
-      const response = await fetch(gtxUrl, { signal });
-      if (response.ok) {
-        const data = await response.json();
-        if (data[0] && Array.isArray(data[0])) {
-          translated = data[0].map((item: any) => item[0]).filter(Boolean).join('');
-        }
-
-        if (data[2] && typeof data[2] === 'string') {
-          const serverDetected = data[2].toLowerCase() as LanguageCode;
-          if (onDetectedLanguage && serverDetected !== detected) {
-            onDetectedLanguage(serverDetected);
-          }
-        }
-
-        // Modo Diccionario enriquecido
-        if (isSingleWord) {
-          let partOfSpeech = '';
-          let definition = '';
-
-          if (data[1] && Array.isArray(data[1])) {
-            const firstGroup = data[1][0];
-            if (firstGroup) {
-              partOfSpeech = firstGroup[0] || '';
-              const synonyms = firstGroup[1] || [];
-              if (synonyms.length > 0) {
-                definition = `Acepciones en ${targetLang.toUpperCase()}: ${synonyms.slice(0, 4).join(', ')}.`;
-              }
-            }
-          }
-
-          // Consultar Free Dictionary API si la palabra está en inglés
-          try {
-            const dictRes = await fetch(
-              `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(lower)}`,
-              { signal: createTimeoutSignal(2000) }
-            );
-            if (dictRes.ok) {
-              const dictJson = await dictRes.json();
-              const firstEntry = dictJson[0];
-              const phonetic = firstEntry?.phonetic || firstEntry?.phonetics?.find((p: any) => p.text)?.text;
-              const firstMeaning = firstEntry?.meanings?.[0];
-              const firstDef = firstMeaning?.definitions?.[0];
-
-              dictData = {
-                word: text,
-                partOfSpeech: firstMeaning?.partOfSpeech || partOfSpeech || 'término',
-                phonetic: phonetic || undefined,
-                definition: firstDef?.definition || definition || `Traducción: ${translated}`,
-                examples: firstDef?.example ? [firstDef.example] : [`"${text}" → "${translated}"`],
-              };
-            }
-          } catch (e) {
-            // Timeout o error en diccionario opcional
-          }
-
-          if (!dictData) {
-            dictData = {
-              word: text,
-              partOfSpeech: partOfSpeech || 'término',
-              definition: definition || `Término traducido al ${targetLang.toUpperCase()}.`,
-              examples: [`"${text}" → "${translated}"`],
-            };
-          }
-        }
+    // Revisar caché en memoria antes de realizar petición de red
+    const cacheKey = `local:${sourceLang}:${targetLang}:${isTargetPinned ? 1 : 0}:${tone}:${lower}`;
+    const cached = this.getCached(cacheKey);
+    if (cached && !cached.isOfflineFallback) {
+      if (cached.detectedLanguage && onDetectedLanguage) {
+        onDetectedLanguage(cached.detectedLanguage as LanguageCode);
       }
-    } catch (e) {
-      console.warn('Fallo en traducción online, usando fallback local:', e);
+      onChunk(cached.translatedText);
+      return cached;
     }
 
-    // Fallback offline si no hay red
+    // 2. Traducción Online: MyMemory API (principal, compatible 100% con CFNetwork macOS) -> respaldo GNMT
+    let translated = '';
+    let effectiveDetected: LanguageCode = detected;
+    let effectiveTarget: LanguageCode = targetLang;
+    let partOfSpeech = '';
+    let synonyms: string[] = [];
+
+    try {
+      const myMemSrc: LanguageCode | 'Autodetect' =
+        sourceLang === 'auto' && isAutoHeuristicUncertain ? 'Autodetect' : detected;
+
+      let mmResult = await this.translateWithMyMemory(text, myMemSrc, effectiveTarget, signal);
+
+      // Si el texto en modo auto ya estaba en el idioma destino (ej. "gato" con destino ES), invertir automáticamente es ↔ en
+      if (
+        mmResult?.sameLanguageError &&
+        sourceLang === 'auto' &&
+        !isTargetPinned
+      ) {
+        effectiveDetected = effectiveTarget;
+        effectiveTarget = effectiveDetected === 'es' ? 'en' : 'es';
+        if (onDetectedLanguage) {
+          onDetectedLanguage(effectiveDetected);
+        }
+        mmResult = await this.translateWithMyMemory(text, effectiveDetected, effectiveTarget, signal);
+      } else if (mmResult?.detectedLang) {
+        effectiveDetected = mmResult.detectedLang;
+        if (onDetectedLanguage && effectiveDetected !== detected) {
+          onDetectedLanguage(effectiveDetected);
+        }
+        // Si detectó español y el destino no estaba fijado y seguía en español, re-traducir a inglés
+        if (
+          sourceLang === 'auto' &&
+          !isTargetPinned &&
+          effectiveDetected === 'es' &&
+          effectiveTarget === 'es'
+        ) {
+          effectiveTarget = 'en';
+          mmResult = await this.translateWithMyMemory(text, 'es', 'en', signal);
+        }
+      }
+
+      if (mmResult && mmResult.translatedText) {
+        translated = mmResult.translatedText;
+        synonyms = mmResult.synonyms;
+      }
+    } catch (e) {
+      if ((e as any)?.name === 'AbortError') {
+        return { translatedText: '' };
+      }
+      console.warn('MyMemory falló, intentando motor secundario:', e);
+    }
+
+    // Respaldo secundario online: Google GNMT (client=gtx)
+    if (!translated && !signal.aborted) {
+      try {
+        const gtxResult = await this.translateWithGoogleGtx(
+          text,
+          sourceLang === 'auto' ? 'auto' : effectiveDetected,
+          effectiveTarget,
+          signal
+        );
+        if (gtxResult && gtxResult.translatedText) {
+          translated = gtxResult.translatedText;
+          if (gtxResult.detectedLang) {
+            effectiveDetected = gtxResult.detectedLang;
+            if (onDetectedLanguage) {
+              onDetectedLanguage(effectiveDetected);
+            }
+          }
+          if (gtxResult.partOfSpeech) partOfSpeech = gtxResult.partOfSpeech;
+          if (gtxResult.synonyms.length > 0) synonyms = gtxResult.synonyms;
+        }
+      } catch (e) {
+        if ((e as any)?.name === 'AbortError') {
+          return { translatedText: '' };
+        }
+        console.warn('Fallo en traducción online, usando fallback local:', e);
+      }
+    }
+
+    // 3. Fallback offline solo si ambos motores online fallaron
     let isOfflineFallback = false;
     if (!translated) {
       isOfflineFallback = true;
-      translated = this.localFallbackTranslate(text, detected, targetLang);
-      if (isSingleWord) {
+      translated = this.localFallbackTranslate(text, effectiveDetected, effectiveTarget);
+    }
+
+    // 4. Modo Diccionario enriquecido (desacoplado del motor de traducción)
+    let dictData: DictionaryEntry | undefined = undefined;
+    if (isSingleWord && !signal.aborted) {
+      let definition =
+        synonyms.length > 0
+          ? `Acepciones en ${effectiveTarget.toUpperCase()}: ${synonyms.slice(0, 4).join(', ')}.`
+          : '';
+
+      const englishLookupWord =
+        effectiveDetected === 'en'
+          ? lower
+          : effectiveTarget === 'en' && translated && !translated.includes(' ')
+          ? translated.toLowerCase()
+          : null;
+
+      if (englishLookupWord && !isOfflineFallback) {
+        try {
+          const dictRes = await fetch(
+            `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(englishLookupWord)}`,
+            { signal: createTimeoutSignal(2500) }
+          );
+          if (dictRes.ok) {
+            const dictJson = await dictRes.json();
+            const firstEntry = dictJson?.[0];
+            const phonetic = firstEntry?.phonetic || firstEntry?.phonetics?.find((p: any) => p.text)?.text;
+            const firstMeaning = firstEntry?.meanings?.[0];
+            const firstDef = firstMeaning?.definitions?.[0];
+
+            dictData = {
+              word: text,
+              partOfSpeech: firstMeaning?.partOfSpeech || partOfSpeech || 'término',
+              phonetic: phonetic || undefined,
+              definition: firstDef?.definition || definition || `Traducción: ${translated}`,
+              examples: firstDef?.example ? [firstDef.example] : [`"${text}" → "${translated}"`],
+            };
+          }
+        } catch {
+          // Timeout o error en diccionario opcional
+        }
+      }
+
+      if (!dictData) {
         dictData = {
           word: text,
-          partOfSpeech: 'palabra',
-          definition: `Traducción al ${targetLang.toUpperCase()}: ${translated}`,
+          partOfSpeech: partOfSpeech || 'palabra',
+          definition: definition || `Traducción al ${effectiveTarget.toUpperCase()}: ${translated}`,
           examples: [`"${text}" → "${translated}"`],
         };
       }
@@ -326,7 +612,7 @@ export class AIService {
 
     // Ajustes ligeros según tono
     if (tone === 'formal') {
-      if (targetLang === 'es' && !translated.startsWith('[')) {
+      if (effectiveTarget === 'es' && !translated.startsWith('[')) {
         translated = 'Le informamos cordialmente: ' + translated;
       }
     } else if (tone === 'concise') {
@@ -336,15 +622,22 @@ export class AIService {
     // Streaming token a token (~14ms)
     await this.streamString(translated, onChunk, signal);
 
-    return {
+    const response: TranslationResponse = {
       translatedText: translated,
+      detectedLanguage: effectiveDetected,
       isDictionary: isSingleWord,
       dictionaryEntry: dictData,
       isOfflineFallback,
     };
+
+    if (!isOfflineFallback && translated) {
+      this.setCached(cacheKey, response);
+    }
+
+    return response;
   }
 
-  private localFallbackTranslate(text: string, detected: LanguageCode, targetLang: LanguageCode): string {
+  private localFallbackTranslate(text: string, _detected: LanguageCode, targetLang: LanguageCode): string {
     const commonTranslations: Record<string, { es: string; en: string }> = {
       walkthrough: { es: 'Guía paso a paso / Tutorial', en: 'Walkthrough' },
       hello: { es: 'Hola', en: 'Hello' },
@@ -509,16 +802,20 @@ export class AIService {
 
     if (settings.provider === 'local') {
       try {
-        const res = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hello', {
-          signal: createTimeoutSignal(3000),
-        });
+        const res = await fetch(
+          'https://api.mymemory.translated.net/get?q=hello&langpair=en%7Ces',
+          { signal: createTimeoutSignal(4000) }
+        );
         const latency = Date.now() - startTime;
         if (res.ok) {
-          return { success: true, message: `Motor Universal Activo (${latency}ms)`, latency };
+          const data = await res.json();
+          if (Number(data?.responseStatus) === 200) {
+            return { success: true, message: `Motor Universal Activo (${latency}ms)`, latency };
+          }
         }
-        return { success: true, message: 'Motor Local Activo' };
-      } catch (e) {
-        return { success: true, message: 'Motor Local Activo (Offline)' };
+        return { success: false, message: 'Motor Universal temporalmente no disponible (usando modo offline)' };
+      } catch {
+        return { success: false, message: 'Sin conexión a internet (Modo Offline Local)' };
       }
     }
 

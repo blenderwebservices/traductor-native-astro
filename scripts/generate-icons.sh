@@ -2,21 +2,97 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-SOURCE_IMAGE="$ROOT_DIR/assets/icon-source.jpg"
 
-if [ ! -f "$SOURCE_IMAGE" ]; then
-  echo "❌ No se encontró $SOURCE_IMAGE"
+# Buscar imagen fuente del icono en assets/
+SOURCE_IMAGE=""
+for candidate in \
+  "$ROOT_DIR/assets/icon-source.png" \
+  "$ROOT_DIR/assets/icon-source.jpg" \
+  "$ROOT_DIR/assets/icon-source.jpeg"; do
+  if [ -f "$candidate" ]; then
+    SOURCE_IMAGE="$candidate"
+    break
+  fi
+done
+
+if [ -z "$SOURCE_IMAGE" ]; then
+  SOURCE_IMAGE="$(find "$ROOT_DIR/assets" -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) | head -n 1 || true)"
+fi
+
+if [ -z "$SOURCE_IMAGE" ] || [ ! -f "$SOURCE_IMAGE" ]; then
+  echo "❌ No se encontró una imagen fuente en $ROOT_DIR/assets/"
   exit 1
 fi
 
 TEMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TEMP_DIR"' EXIT
 
-echo "▶ Convirtiendo y escalando imagen fuente a 1024x1024 PNG..."
-sips -s format png "$SOURCE_IMAGE" --out "$TEMP_DIR/master.png" > /dev/null
-sips -z 1024 1024 "$TEMP_DIR/master.png" --out "$TEMP_DIR/master_1024.png" > /dev/null
+echo "▶ Generando iconos macOS/DMG desde: ${SOURCE_IMAGE#$ROOT_DIR/}"
 
-MACOS_ICONSET_DIR="$ROOT_DIR/macos/Astro-macOS/Images.xcassets/AppIcon.appiconset"
+MASTER_PNG="$TEMP_DIR/master_1024.png"
+
+# Renderizar 1024x1024 PNG con esquinas redondeadas estilo macOS (squircle)
+if command -v swift &>/dev/null; then
+  swift - "$SOURCE_IMAGE" "$MASTER_PNG" <<'SWIFT'
+import Cocoa
+
+let srcPath = CommandLine.arguments[1]
+let dstPath = CommandLine.arguments[2]
+
+guard let srcImage = NSImage(contentsOfFile: srcPath) else {
+    fputs("Error: no se pudo cargar la imagen fuente\n", stderr)
+    exit(1)
+}
+
+let size: CGFloat = 1024
+let inset: CGFloat = 48
+let rect = NSRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
+let radius: CGFloat = rect.width * 0.2237
+
+guard let rep = NSBitmapImageRep(
+    bitmapDataPlanes: nil,
+    pixelsWide: Int(size),
+    pixelsHigh: Int(size),
+    bitsPerSample: 8,
+    samplesPerPixel: 4,
+    hasAlpha: true,
+    isPlanar: false,
+    colorSpaceName: .deviceRGB,
+    bytesPerRow: 0,
+    bitsPerPixel: 0
+) else {
+    fputs("Error: no se pudo crear el bitmap\n", stderr)
+    exit(1)
+}
+
+NSGraphicsContext.saveGraphicsState()
+let ctx = NSGraphicsContext(bitmapImageRep: rep)
+NSGraphicsContext.current = ctx
+ctx?.imageInterpolation = .high
+
+NSColor.clear.setFill()
+NSRect(x: 0, y: 0, width: size, height: size).fill()
+
+let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+path.addClip()
+srcImage.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+
+NSGraphicsContext.restoreGraphicsState()
+
+guard let pngData = rep.representation(using: .png, properties: [:]) else {
+    fputs("Error: no se pudo exportar PNG\n", stderr)
+    exit(1)
+}
+
+try pngData.write(to: URL(fileURLWithPath: dstPath))
+SWIFT
+else
+  sips -s format png "$SOURCE_IMAGE" --out "$TEMP_DIR/master.png" > /dev/null
+  sips -z 1024 1024 "$TEMP_DIR/master.png" --out "$MASTER_PNG" > /dev/null
+fi
+
+# Catálogo oficial referenciado por Xcode (macos/AstroTraductor.xcodeproj)
+MACOS_ICONSET_DIR="$ROOT_DIR/macos/Astro-macOS/Assets.xcassets/AppIcon.appiconset"
 mkdir -p "$MACOS_ICONSET_DIR"
 
 ICONSET_BUILD="$TEMP_DIR/Astro.iconset"
@@ -38,11 +114,10 @@ declare -a MACOS_SIZES=(
 for item in "${MACOS_SIZES[@]}"; do
   size="${item%%:*}"
   filename="${item##*:}"
-  sips -z "$size" "$size" "$TEMP_DIR/master_1024.png" --out "$MACOS_ICONSET_DIR/$filename" > /dev/null
+  sips -z "$size" "$size" "$MASTER_PNG" --out "$MACOS_ICONSET_DIR/$filename" > /dev/null
   cp "$MACOS_ICONSET_DIR/$filename" "$ICONSET_BUILD/$filename"
 done
 
-# Crear Contents.json
 cat << 'EOF' > "$MACOS_ICONSET_DIR/Contents.json"
 {
   "images" : [
@@ -116,6 +191,5 @@ EOF
 
 echo "▶ Generando archivo AppIcon.icns para macOS y DMG..."
 iconutil -c icns "$ICONSET_BUILD" -o "$ROOT_DIR/macos/Astro-macOS/AppIcon.icns"
-cp "$ROOT_DIR/macos/Astro-macOS/AppIcon.icns" "$ROOT_DIR/dist/AppIcon.icns" 2>/dev/null || true
 
 echo "✅ AppIcon.icns y Assets.xcassets generados exitosamente."

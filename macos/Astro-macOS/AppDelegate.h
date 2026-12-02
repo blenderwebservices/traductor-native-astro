@@ -6,6 +6,8 @@
 
 @property (nonatomic, strong) NSStatusItem *statusItem;
 @property (nonatomic, assign) BOOL isWindowPinned;
+@property (nonatomic, assign) NSInteger lastAstroClipboardChangeCount;
+@property (nonatomic, assign) BOOL suppressNextFocusClipboardCheck;
 
 - (void)showWindowAndCaptureText;
 - (void)showWindow;

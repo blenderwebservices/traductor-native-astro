@@ -90,9 +90,14 @@ export const AstroNative = {
   },
 
   // --- Event Subscriptions ---
-  onShowWithText(callback: (data: { text: string }) => void): EmitterSubscription | null {
+  onShowWithText(callback: (data: { text: string; changeCount?: number }) => void): EmitterSubscription | null {
     if (!astroEventEmitter) return null;
     return astroEventEmitter.addListener('onShowWithText', callback);
+  },
+
+  onWindowFocus(callback: (data: { text: string; changeCount?: number }) => void): EmitterSubscription | null {
+    if (!astroEventEmitter) return null;
+    return astroEventEmitter.addListener('onWindowFocus', callback);
   },
 
   onAccessibilityChanged(callback: (data: { isTrusted: boolean }) => void): EmitterSubscription | null {
