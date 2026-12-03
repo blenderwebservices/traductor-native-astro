@@ -278,6 +278,8 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
     setSettings(updated);
   };
 
+  const hasModalOverlay = pickerMode !== null || showSettings || showHistory;
+
   return (
     <View style={[styles.windowContainer, isDark ? styles.windowDark : styles.windowLight]}>
       {/* Top Language Bar */}
@@ -296,15 +298,32 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
               ? (settings.openaiModel || 'gpt-4o-mini')
               : 'Motor Neuronal'
         }
-        onOpenPicker={setPickerMode}
+        onOpenPicker={(mode) => {
+          textInputRef.current?.blur?.();
+          setPickerMode(mode);
+        }}
         onSwapLanguages={swapLanguages}
         onToggleTargetPin={toggleTargetPin}
         onToggleWindowPin={toggleWindowPin}
-        onOpenSettings={() => setShowSettings(true)}
-        onOpenHistory={() => setShowHistory(true)}
+        onOpenSettings={() => {
+          textInputRef.current?.blur?.();
+          setShowSettings(true);
+        }}
+        onOpenHistory={() => {
+          textInputRef.current?.blur?.();
+          setShowHistory(true);
+        }}
+        onMinimizeWindow={() => AstroNative.minimizeWindow()}
+        onCloseWindow={() => AstroNative.hideWindow()}
       />
 
-      {/* Tone Picker Bar */}
+      {/* Body (disabled for pointer/drag events while an overlay is open) */}
+      <View
+        style={styles.bodyWrapper}
+        pointerEvents={hasModalOverlay ? 'none' : 'auto'}
+        {...({ mouseDownCanMoveWindow: false } as any)}
+      >
+        {/* Tone Picker Bar */}
       <TonePicker
         selectedTone={tone}
         onSelectTone={(t) => {
@@ -605,6 +624,7 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
           </Text>
         </TouchableOpacity>
       </View>
+      </View>
 
       {/* Language Picker Overlay */}
       <LanguagePickerOverlay
@@ -618,7 +638,7 @@ export const TranslatorModal: React.FC<TranslatorModalProps> = ({ isDark }) => {
         }}
         onSelectTarget={(lang) => {
           setTargetLang(lang);
-          if (sourceText) executeTranslation(sourceText, sourceLang, lang, tone);
+          if (sourceText) executeTranslation(sourceText, sourceLang, lang, tone, true);
         }}
         onClose={() => setPickerMode(null)}
       />
@@ -675,6 +695,9 @@ const styles = StyleSheet.create({
   windowLight: {
     backgroundColor: 'rgba(255, 255, 255, 0.94)',
     borderColor: 'rgba(0, 0, 0, 0.12)',
+  },
+  bodyWrapper: {
+    flex: 1,
   },
   scrollArea: {
     flex: 1,

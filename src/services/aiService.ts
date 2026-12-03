@@ -166,6 +166,7 @@ export class AIService {
     targetLang,
     tone,
     settings,
+    keepExplicitTarget = false,
     onChunk,
     onDetectedLanguage,
   }: {
@@ -174,6 +175,7 @@ export class AIService {
     targetLang: LanguageCode;
     tone: Tone;
     settings: AppSettings;
+    keepExplicitTarget?: boolean;
     onChunk: (chunk: string) => void;
     onDetectedLanguage?: (detected: LanguageCode) => void;
   }): Promise<TranslationResponse> {
@@ -207,8 +209,10 @@ export class AIService {
 
     // 2. Conmutación inteligente condicional (RF-03):
     // Si la detección automática determina que es Español, el destino conmuta a Inglés
+    // (solo cuando el destino NO fue fijado ni seleccionado explícitamente por el usuario)
+    const lockTarget = !!settings.isTargetPinned || keepExplicitTarget;
     let resolvedTarget = targetLang;
-    if (targetLang === 'auto' || (!settings.isTargetPinned && sourceLang === 'auto')) {
+    if (targetLang === 'auto' || (!lockTarget && sourceLang === 'auto')) {
       if (detected === 'es') {
         resolvedTarget = 'en';
       } else {
@@ -218,7 +222,7 @@ export class AIService {
 
     // 3. Modos especiales
     const isSingleWord = !trimmed.includes(' ') && !trimmed.includes('\n') && trimmed.length < 35;
-    const isProofreading = sourceLang !== 'auto' && detected === resolvedTarget;
+    const isProofreading = (sourceLang !== 'auto' || keepExplicitTarget) && detected === resolvedTarget;
 
     // Enrutar al proveedor seleccionado
     if (settings.provider === 'gemini' && settings.geminiApiKey?.trim()) {
@@ -257,7 +261,7 @@ export class AIService {
       sourceLang,
       detected,
       isAutoHeuristicUncertain,
-      isTargetPinned: !!settings.isTargetPinned,
+      isTargetPinned: lockTarget,
       targetLang: resolvedTarget,
       tone,
       isSingleWord,

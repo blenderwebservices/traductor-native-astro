@@ -26,6 +26,10 @@ export const AstroNative = {
     NativeAstroControl?.hideWindow();
   },
 
+  minimizeWindow(): void {
+    NativeAstroControl?.minimizeWindow();
+  },
+
   toggleWindow(): void {
     NativeAstroControl?.toggleWindow();
   },

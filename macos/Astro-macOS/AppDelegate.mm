@@ -13,8 +13,49 @@
 #import <ReactAppDependencyProvider/RCTAppDependencyProvider.h>
 
 // =============================================================
-// PARCHE DEFENSIVO: Protección contra NULL CGColor en RCTView (react-native-macos)
+// PARCHE DEFENSIVO:
+// 1. Protección contra NULL CGColor en RCTView (react-native-macos)
+// 2. Propagación jerárquica de mouseDownCanMoveWindow = NO hacia descendientes (incl. <Text>/RCTTextView)
+//    para que NSWindow.movableByWindowBackground nunca robe mouseUp de botones u overlays.
 // =============================================================
+static BOOL AstroAncestorsAllowWindowDrag(NSView *view) {
+  NSView *parent = view.superview;
+  while (parent) {
+    if ([parent isKindOfClass:[RCTView class]] || [parent isKindOfClass:[RCTUIView class]]) {
+      return [parent mouseDownCanMoveWindow];
+    }
+    parent = parent.superview;
+  }
+  return YES;
+}
+
+@interface RCTUIView (AstroSafeDrag)
+@end
+
+@implementation RCTUIView (AstroSafeDrag)
+
++ (void)load {
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    SEL origSel = @selector(mouseDownCanMoveWindow);
+    SEL swizzledSel = @selector(astro_ui_mouseDownCanMoveWindow);
+    Method origMethod = class_getInstanceMethod(self, origSel);
+    Method swizzledMethod = class_getInstanceMethod(self, swizzledSel);
+    if (origMethod && swizzledMethod) {
+      method_exchangeImplementations(origMethod, swizzledMethod);
+    }
+  });
+}
+
+- (BOOL)astro_ui_mouseDownCanMoveWindow {
+  if (![self astro_ui_mouseDownCanMoveWindow]) {
+    return NO;
+  }
+  return AstroAncestorsAllowWindowDrag(self);
+}
+
+@end
+
 @interface RCTView (AstroSafeShadow)
 @end
 
@@ -30,7 +71,22 @@
     if (origMethod && swizzledMethod) {
       method_exchangeImplementations(origMethod, swizzledMethod);
     }
+
+    SEL origDragSel = @selector(mouseDownCanMoveWindow);
+    SEL swizzledDragSel = @selector(astro_view_mouseDownCanMoveWindow);
+    Method origDragMethod = class_getInstanceMethod(self, origDragSel);
+    Method swizzledDragMethod = class_getInstanceMethod(self, swizzledDragSel);
+    if (origDragMethod && swizzledDragMethod) {
+      method_exchangeImplementations(origDragMethod, swizzledDragMethod);
+    }
   });
+}
+
+- (BOOL)astro_view_mouseDownCanMoveWindow {
+  if (![self astro_view_mouseDownCanMoveWindow]) {
+    return NO;
+  }
+  return AstroAncestorsAllowWindowDrag(self);
 }
 
 - (void)astro_didUpdateShadow {
@@ -92,6 +148,7 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
   self.isWindowPinned = NO;
   self.lastAstroClipboardChangeCount = -1;
   self.suppressNextFocusClipboardCheck = NO;
+  self.isMiniaturizing = NO;
 
   [super applicationDidFinishLaunching:notification];
 
@@ -102,7 +159,7 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
     self.window.hasShadow = YES;
     self.window.titlebarAppearsTransparent = YES;
     self.window.titleVisibility = NSWindowTitleHidden;
-    self.window.styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView;
+    self.window.styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskFullSizeContentView;
     self.window.movableByWindowBackground = YES;
 
     // 2. Ocultar botones estándar de semáforo (cerrar, minimizar, zoom)
@@ -144,6 +201,14 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(windowDidBecomeKeyNotification:)
                                                  name:NSWindowDidBecomeKeyNotification
+                                               object:self.window];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(windowDidMiniaturizeNotification:)
+                                                 name:NSWindowDidMiniaturizeNotification
+                                               object:self.window];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(windowDidDeminiaturizeNotification:)
+                                                 name:NSWindowDidDeminiaturizeNotification
                                                object:self.window];
 
     // 7. Registro de atajos de teclado globales y listeners
@@ -228,6 +293,9 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
 
 - (void)windowDidResignKeyNotification:(NSNotification *)notification {
   self.suppressNextFocusClipboardCheck = NO;
+  if (self.isMiniaturizing || (self.window && [self.window isMiniaturized])) {
+    return;
+  }
   // Solo ocultar si la ventana ya fue activada por el usuario al menos una vez y no está fijada
   static BOOL hasBeenActive = NO;
   if (!hasBeenActive) {
@@ -237,6 +305,19 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
   if (!self.isWindowPinned) {
     [self hideWindow];
   }
+}
+
+- (void)windowDidMiniaturizeNotification:(NSNotification *)notification {
+  self.isMiniaturizing = NO;
+}
+
+- (void)windowDidDeminiaturizeNotification:(NSNotification *)notification {
+  self.isMiniaturizing = NO;
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
+  [self showWindow];
+  return YES;
 }
 
 - (void)windowDidBecomeKeyNotification:(NSNotification *)notification {
@@ -299,9 +380,22 @@ static OSStatus CarbonHotKeyHandler(EventHandlerCallRef nextHandler, EventRef th
 - (void)showWindow {
   dispatch_async(dispatch_get_main_queue(), ^{
     if (self.window) {
+      self.isMiniaturizing = NO;
+      if ([self.window isMiniaturized]) {
+        [self.window deminiaturize:nil];
+      }
       [self.window center];
       [self.window makeKeyAndOrderFront:nil];
       [NSApp activateIgnoringOtherApps:YES];
+    }
+  });
+}
+
+- (void)minimizeWindow {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self.window) {
+      self.isMiniaturizing = YES;
+      [self.window miniaturize:nil];
     }
   });
 }
@@ -518,6 +612,12 @@ RCT_EXPORT_METHOD(showWindow) {
 RCT_EXPORT_METHOD(hideWindow) {
   dispatch_async(dispatch_get_main_queue(), ^{
     if (gAppDelegate) [gAppDelegate hideWindow];
+  });
+}
+
+RCT_EXPORT_METHOD(minimizeWindow) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (gAppDelegate) [gAppDelegate minimizeWindow];
   });
 }
 

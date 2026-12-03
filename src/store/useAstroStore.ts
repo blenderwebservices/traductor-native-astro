@@ -37,7 +37,13 @@ interface AstroState {
   swapLanguages: () => void;
   toggleTargetPin: () => void;
   toggleWindowPin: () => void;
-  executeTranslation: (text?: string, sLang?: LanguageCode, tLang?: LanguageCode, tTone?: Tone) => Promise<void>;
+  executeTranslation: (
+    text?: string,
+    sLang?: LanguageCode,
+    tLang?: LanguageCode,
+    tTone?: Tone,
+    keepExplicitTarget?: boolean
+  ) => Promise<void>;
   toggleFavorite: (id: string) => Promise<void>;
   clearHistory: () => Promise<void>;
   autoReplace: () => Promise<boolean>;
@@ -121,7 +127,7 @@ export const useAstroStore = create<AstroState>((set, get) => ({
     get().setWindowPinned(!current);
   },
 
-  executeTranslation: async (customText, customSource, customTarget, customTone) => {
+  executeTranslation: async (customText, customSource, customTarget, customTone, keepExplicitTarget = false) => {
     const { sourceText, sourceLang, targetLang, tone, settings } = get();
     const textToTranslate = (customText !== undefined ? customText : sourceText).trim();
     const sLang = customSource !== undefined ? customSource : sourceLang;
@@ -153,11 +159,12 @@ export const useAstroStore = create<AstroState>((set, get) => ({
         targetLang: tLang,
         tone: sTone,
         settings,
+        keepExplicitTarget,
         onChunk: (chunk) => set({ translatedText: chunk }),
         onDetectedLanguage: (detected) => {
           set({ detectedLang: detected });
-          // Regla automática es <-> en
-          if (!settings.isTargetPinned && sLang === 'auto') {
+          // Regla automática es <-> en (solo si el destino no fue fijado ni elegido explícitamente)
+          if (!settings.isTargetPinned && !keepExplicitTarget && sLang === 'auto') {
             if (detected === 'es' && tLang !== 'en') {
               set({ targetLang: 'en' });
             } else if (detected !== 'es' && tLang !== 'es') {

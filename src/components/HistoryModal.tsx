@@ -33,9 +33,10 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
   if (!visible) return null;
 
   return (
-    <View style={styles.overlay}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+    <View style={styles.overlay} {...({ mouseDownCanMoveWindow: false } as any)}>
+      <Pressable {...({ mouseDownCanMoveWindow: false } as any)} style={StyleSheet.absoluteFill} onPress={onClose} />
       <View
+        {...({ mouseDownCanMoveWindow: false } as any)}
         style={[styles.modalBox, isDark ? styles.modalDark : styles.modalLight]}
         onStartShouldSetResponder={() => true}
       >
@@ -86,7 +87,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
           </View>
 
           {/* List */}
-          <ScrollView style={styles.listContainer}>
+          <ScrollView style={styles.listContainer} keyboardShouldPersistTaps="handled">
             {displayedItems.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Text style={styles.emptyIcon}>{filterFavorites ? '⭐' : '📂'}</Text>

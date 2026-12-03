@@ -104,9 +104,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   if (!visible) return null;
 
   return (
-    <View style={styles.overlay}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+    <View style={styles.overlay} {...({ mouseDownCanMoveWindow: false } as any)}>
+      <Pressable {...({ mouseDownCanMoveWindow: false } as any)} style={StyleSheet.absoluteFill} onPress={onClose} />
       <View
+        {...({ mouseDownCanMoveWindow: false } as any)}
         style={[styles.modalBox, isDark ? styles.modalDark : styles.modalLight]}
         onStartShouldSetResponder={() => true}
       >
@@ -126,7 +127,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={styles.content}>
+          <ScrollView style={styles.content} keyboardShouldPersistTaps="handled">
             {/* Accessibility Check Notice */}
             <View style={[styles.section, styles.accessCard]}>
               <View style={styles.accessHeader}>

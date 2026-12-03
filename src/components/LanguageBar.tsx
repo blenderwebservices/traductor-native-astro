@@ -1,7 +1,9 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, Pressable, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, Pressable, StyleSheet } from 'react-native';
 import { LanguageCode } from '../types';
 import { LANGUAGES } from '../services/aiService';
+
+const noDragProps = { mouseDownCanMoveWindow: false } as any;
 
 interface LanguageBarProps {
   sourceLang: LanguageCode;
@@ -18,6 +20,8 @@ interface LanguageBarProps {
   onToggleWindowPin: () => void;
   onOpenSettings: () => void;
   onOpenHistory: () => void;
+  onMinimizeWindow: () => void;
+  onCloseWindow: () => void;
 }
 
 export const LanguageBar: React.FC<LanguageBarProps> = ({
@@ -34,6 +38,8 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
   onToggleWindowPin,
   onOpenSettings,
   onOpenHistory,
+  onMinimizeWindow,
+  onCloseWindow,
 }) => {
   const getSourceDisplay = () => {
     if (sourceLang === 'auto') {
@@ -62,6 +68,7 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
       <View style={styles.langSelectorRow}>
         {/* Source Language Button */}
         <TouchableOpacity
+          {...noDragProps}
           activeOpacity={0.7}
           onPress={() => onOpenPicker('source')}
           style={[styles.langButton, isDark ? styles.langButtonDark : styles.langButtonLight]}
@@ -74,6 +81,7 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
 
         {/* Swap Button */}
         <TouchableOpacity
+          {...noDragProps}
           activeOpacity={0.7}
           onPress={onSwapLanguages}
           style={[styles.swapButton, isDark ? styles.swapButtonDark : styles.swapButtonLight]}
@@ -84,6 +92,7 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
 
         {/* Target Language Button */}
         <TouchableOpacity
+          {...noDragProps}
           activeOpacity={0.7}
           onPress={() => onOpenPicker('target')}
           style={[styles.langButton, isDark ? styles.langButtonDark : styles.langButtonLight]}
@@ -96,6 +105,7 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
 
         {/* Target Language Pin Button */}
         <TouchableOpacity
+          {...noDragProps}
           activeOpacity={0.7}
           onPress={onToggleTargetPin}
           style={[
@@ -116,6 +126,7 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
 
         {/* Pin Window Button */}
         <TouchableOpacity
+          {...noDragProps}
           activeOpacity={0.7}
           onPress={onToggleWindowPin}
           style={[
@@ -135,9 +146,10 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
         </TouchableOpacity>
       </View>
 
-      {/* Action Buttons: Live AI Status Indicator, History and Settings */}
-      <View style={styles.actionButtons}>
+      {/* Action Buttons: Live AI Status Indicator, History, Settings, Minimize, Close */}
+      <View style={styles.actionButtons} {...noDragProps}>
         <TouchableOpacity
+          {...noDragProps}
           activeOpacity={0.7}
           onPress={onOpenSettings}
           style={[styles.aiStatusPill, isDark ? styles.aiStatusPillDark : styles.aiStatusPillLight]}
@@ -150,6 +162,7 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
         </TouchableOpacity>
 
         <TouchableOpacity
+          {...noDragProps}
           activeOpacity={0.7}
           onPress={onOpenHistory}
           style={[styles.iconButton, isDark ? styles.iconButtonDark : styles.iconButtonLight]}
@@ -159,12 +172,35 @@ export const LanguageBar: React.FC<LanguageBarProps> = ({
         </TouchableOpacity>
 
         <TouchableOpacity
+          {...noDragProps}
           activeOpacity={0.7}
           onPress={onOpenSettings}
           style={[styles.iconButton, isDark ? styles.iconButtonDark : styles.iconButtonLight]}
           accessibilityLabel="Ajustes"
         >
           <Text style={styles.actionIcon}>⚙️</Text>
+        </TouchableOpacity>
+
+        <View style={[styles.windowDivider, isDark ? styles.dividerDark : styles.dividerLight]} />
+
+        <TouchableOpacity
+          {...noDragProps}
+          activeOpacity={0.7}
+          onPress={onMinimizeWindow}
+          style={[styles.windowControlBtn, isDark ? styles.minimizeBtnDark : styles.minimizeBtnLight]}
+          accessibilityLabel="Minimizar ventana"
+        >
+          <Text style={[styles.minimizeIcon, isDark ? styles.textDark : styles.textLight]}>−</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          {...noDragProps}
+          activeOpacity={0.7}
+          onPress={onCloseWindow}
+          style={[styles.windowControlBtn, isDark ? styles.closeBtnDark : styles.closeBtnLight]}
+          accessibilityLabel="Cerrar ventana"
+        >
+          <Text style={styles.closeBtnIcon}>✕</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -192,59 +228,74 @@ export const LanguagePickerOverlay: React.FC<LanguagePickerOverlayProps> = ({
 }) => {
   if (!mode) return null;
 
+  const options = LANGUAGES.filter((l) => (mode === 'target' ? l.code !== 'auto' : true));
+
   return (
-    <View style={styles.modalOverlay}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+    <View style={styles.modalOverlay} {...noDragProps}>
+      <Pressable {...noDragProps} style={StyleSheet.absoluteFill} onPress={onClose} />
       <View
+        {...noDragProps}
         style={[
           styles.dropdownContainer,
           isDark ? styles.dropdownDark : styles.dropdownLight,
         ]}
       >
-        <Text style={[styles.dropdownTitle, isDark ? styles.textMutedDark : styles.textMutedLight]}>
-          {mode === 'source' ? 'Seleccionar idioma de origen' : 'Seleccionar idioma de destino'}
-        </Text>
-        <ScrollView style={styles.optionsScroll}>
-          <View style={styles.optionsList}>
-            {LANGUAGES.filter((l) => (mode === 'target' ? l.code !== 'auto' : true)).map(
-              (lang) => {
-                const isSelected =
-                  mode === 'source'
-                    ? sourceLang === lang.code
-                    : targetLang === lang.code;
-                return (
-                  <TouchableOpacity
-                    key={lang.code}
+        <View style={styles.dropdownHeader}>
+          <Text style={[styles.dropdownTitle, isDark ? styles.textMutedDark : styles.textMutedLight]}>
+            {mode === 'source' ? 'Seleccionar idioma de origen' : 'Seleccionar idioma de destino'}
+          </Text>
+          <Pressable
+            {...noDragProps}
+            onPress={onClose}
+            style={styles.dropdownCloseBtn}
+            accessibilityLabel="Cerrar selector de idioma"
+          >
+            <Text style={[styles.dropdownCloseIcon, isDark ? styles.textMutedDark : styles.textMutedLight]}>✕</Text>
+          </Pressable>
+        </View>
+        <View style={styles.optionsList} {...noDragProps}>
+          {options.map((lang) => {
+            const isSelected =
+              mode === 'source'
+                ? sourceLang === lang.code
+                : targetLang === lang.code;
+            return (
+              <Pressable
+                key={lang.code}
+                {...noDragProps}
+                style={({ pressed }) => [
+                  styles.optionItem,
+                  isSelected && (isDark ? styles.optionSelectedDark : styles.optionSelectedLight),
+                  pressed && (isDark ? styles.optionPressedDark : styles.optionPressedLight),
+                ]}
+                onPress={() => {
+                  const selectedMode = mode;
+                  const selectedCode = lang.code;
+                  onClose();
+                  if (selectedMode === 'source') {
+                    onSelectSource(selectedCode);
+                  } else {
+                    onSelectTarget(selectedCode);
+                  }
+                }}
+              >
+                <View style={styles.optionContentRow} pointerEvents="none">
+                  <Text style={styles.optionFlag}>{lang.flag}</Text>
+                  <Text
                     style={[
-                      styles.optionItem,
-                      isSelected && (isDark ? styles.optionSelectedDark : styles.optionSelectedLight),
+                      styles.optionName,
+                      isDark ? styles.textDark : styles.textLight,
+                      isSelected && styles.optionNameSelected,
                     ]}
-                    onPress={() => {
-                      if (mode === 'source') {
-                        onSelectSource(lang.code);
-                      } else {
-                        onSelectTarget(lang.code);
-                      }
-                      onClose();
-                    }}
                   >
-                    <Text style={styles.optionFlag}>{lang.flag}</Text>
-                    <Text
-                      style={[
-                        styles.optionName,
-                        isDark ? styles.textDark : styles.textLight,
-                        isSelected && styles.optionNameSelected,
-                      ]}
-                    >
-                      {lang.name}
-                    </Text>
-                    {isSelected && <Text style={styles.checkIcon}>✓</Text>}
-                  </TouchableOpacity>
-                );
-              }
-            )}
-          </View>
-        </ScrollView>
+                    {lang.name}
+                  </Text>
+                  {isSelected && <Text style={styles.checkIcon}>✓</Text>}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
     </View>
   );
@@ -255,12 +306,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
     borderBottomWidth: 1,
   },
   dragGrip: {
-    paddingRight: 6,
+    paddingRight: 4,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -278,17 +329,17 @@ const styles = StyleSheet.create({
   langSelectorRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     flex: 1,
   },
   langButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: 8,
-    gap: 6,
-    maxWidth: 160,
+    gap: 5,
+    maxWidth: 148,
   },
   langButtonDark: {
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
@@ -305,9 +356,9 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
   },
   swapButton: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -318,22 +369,22 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.06)',
   },
   swapIcon: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: 'bold',
   },
   actionButtons: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   aiStatusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+    gap: 5,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
     borderRadius: 14,
-    marginRight: 4,
+    marginRight: 2,
   },
   aiStatusPillDark: {
     backgroundColor: 'rgba(16, 185, 129, 0.12)',
@@ -362,8 +413,8 @@ const styles = StyleSheet.create({
     color: '#10b981',
   },
   iconButton: {
-    width: 30,
-    height: 30,
+    width: 28,
+    height: 28,
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
@@ -375,10 +426,10 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.04)',
   },
   actionIcon: {
-    fontSize: 14,
+    fontSize: 13,
   },
   pinIcon: {
-    fontSize: 13,
+    fontSize: 12,
     opacity: 0.7,
   },
   pinActive: {
@@ -386,6 +437,46 @@ const styles = StyleSheet.create({
   },
   pinIconActive: {
     opacity: 1,
+  },
+  windowDivider: {
+    width: 1,
+    height: 16,
+    marginHorizontal: 2,
+  },
+  dividerDark: {
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  dividerLight: {
+    backgroundColor: 'rgba(0, 0, 0, 0.1)',
+  },
+  windowControlBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  minimizeBtnDark: {
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+  },
+  minimizeBtnLight: {
+    backgroundColor: 'rgba(0, 0, 0, 0.05)',
+  },
+  minimizeIcon: {
+    fontSize: 14,
+    fontWeight: '700',
+    lineHeight: 16,
+  },
+  closeBtnDark: {
+    backgroundColor: 'rgba(239, 68, 68, 0.18)',
+  },
+  closeBtnLight: {
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+  },
+  closeBtnIcon: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#ef4444',
   },
   modalOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -396,13 +487,24 @@ const styles = StyleSheet.create({
   },
   dropdownContainer: {
     width: 280,
-    maxHeight: 380,
     borderRadius: 12,
-    padding: 12,
+    padding: 10,
     zIndex: 10,
   },
-  optionsScroll: {
-    maxHeight: 320,
+  dropdownHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+    paddingHorizontal: 4,
+  },
+  dropdownCloseBtn: {
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  dropdownCloseIcon: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   dropdownDark: {
     backgroundColor: '#1e293b',
@@ -419,18 +521,18 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
-    marginBottom: 8,
-    paddingHorizontal: 4,
   },
   optionsList: {
-    gap: 4,
+    gap: 2,
   },
   optionItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
+    paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 6,
+  },
+  optionContentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
   },
   optionSelectedDark: {
@@ -438,6 +540,12 @@ const styles = StyleSheet.create({
   },
   optionSelectedLight: {
     backgroundColor: 'rgba(59, 130, 246, 0.15)',
+  },
+  optionPressedDark: {
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  optionPressedLight: {
+    backgroundColor: 'rgba(59, 130, 246, 0.1)',
   },
   optionFlag: {
     fontSize: 14,
